@@ -2873,6 +2873,9 @@ textarea{min-height:110px;resize:vertical;font-family:monospace;font-size:11px}
           <div><div class="flbl">Bench Period</div><input type="text" id="em-bench-period" placeholder="e.g. 30 days" oninput="this.dataset.manual=this.value.trim()?'1':''" style="width:100%;box-sizing:border-box"></div>
           <div><div class="flbl">Bench Start Date</div><input type="date" id="em-bench-start-date" onchange="window.autoCalcBenchPeriod && window.autoCalcBenchPeriod()" style="width:100%;box-sizing:border-box"></div>
           <div><div class="flbl">Bench LWD <span style="font-size:10px;color:var(--tx3);font-weight:400;text-transform:none">(tentative)</span></div><input type="date" id="em-bench-lwd-date" onchange="window.autoCalcBenchPeriod && window.autoCalcBenchPeriod()" style="width:100%;box-sizing:border-box"></div>
+          <div><div class="flbl">Leave Type</div><select class="inp" id="em-leave-type" style="width:100%;box-sizing:border-box"><option value="">None</option><option value="Maternity Leave">Maternity Leave</option><option value="Long Leave">Long Leave</option></select></div>
+          <div><div class="flbl">Leave Start Date</div><input type="date" id="em-leave-start-date" style="width:100%;box-sizing:border-box"></div>
+          <div><div class="flbl">Leave End Date</div><input type="date" id="em-leave-end-date" style="width:100%;box-sizing:border-box"></div>
         </div>
         <div class="factions" style="align-items:center">
           <button class="btn-p" id="emp-save-btn" onclick="saveResource()">Save resource</button>
@@ -4289,15 +4292,45 @@ window.parseWorkDate = function(str, isEnd){
   return new Date(d.getFullYear(), d.getMonth(), d.getDate());
 };
 
+/* Parse a resource's Maternity / Long Leave date range (at local midnight). */
+window.getResourceLeaveRange = function(res){
+  if(!res) return null;
+  var lType = String(res.leaveType || '').trim();
+  var sRaw = String(res.leaveStart || '').trim();
+  var eRaw = String(res.leaveEnd || '').trim();
+  if(!lType && !sRaw) return null;
+  var s = sRaw ? window.parseWorkDate(sRaw, false) : null;
+  if(!s) return null;
+  var e = eRaw ? window.parseWorkDate(eRaw, true) : null;
+  if(e && e < s) return null;
+  return {
+    type: lType || 'Maternity Leave',
+    start: s,
+    end: e || new Date(2999, 11, 31),
+    hasEnd: !!e
+  };
+};
+
+window.isResourceOnLeaveOnDate = function(res, dt){
+  if(!res || !dt) return false;
+  var lr = window.getResourceLeaveRange(res);
+  if(!lr) return false;
+  var d = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
+  return d >= lr.start && d <= lr.end;
+};
+
 /* Derive weekly Utilization DATA strictly from Internal engagements in PROJECTS */
 window.syncUtilizationFromProjects = function(){
   var MO = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   function parseEngDt(str, isEnd){ return window.parseWorkDate(str, isEnd); }
-  function countWorkDays(startDt, endDt){
+  function countWorkDays(startDt, endDt, resObj){
     var count = 0;
     for(var dt = new Date(startDt.getFullYear(), startDt.getMonth(), startDt.getDate()); dt <= endDt; dt.setDate(dt.getDate() + 1)){
       var dow = dt.getDay();
-      if(dow >= 1 && dow <= 5) count++;
+      if(dow >= 1 && dow <= 5){
+        if(resObj && window.isResourceOnLeaveOnDate(resObj, dt)) continue;
+        count++;
+      }
     }
     return count;
   }
@@ -4353,8 +4386,8 @@ window.syncUtilizationFromProjects = function(){
           var oStart = sDate > wStart ? sDate : wStart;
           var oEnd = eDate < wEnd ? eDate : wEnd;
           if(oStart <= oEnd){
-            var weekWorkDays = countWorkDays(wStart, wEnd);
-            var overlapWorkDays = countWorkDays(oStart, oEnd);
+            var weekWorkDays = countWorkDays(wStart, wEnd, null);
+            var overlapWorkDays = countWorkDays(oStart, oEnd, res);
             if(weekWorkDays > 0 && overlapWorkDays > 0){
               var contrib = u * (overlapWorkDays / weekWorkDays);
               var wkLabel = 'Week ' + wk;
@@ -4602,6 +4635,7 @@ window.calcBillableUtilizationStats = function(fd, mos){
       for(var dt = new Date(empStart.getFullYear(), empStart.getMonth(), empStart.getDate()); dt <= empEnd; dt.setDate(dt.getDate() + 1)){
         var dow = dt.getDay();
         if(dow === 0 || dow === 6) continue;
+        if(typeof window.isResourceOnLeaveOnDate === 'function' && window.isResourceOnLeaveOnDate(r, dt)) continue;
         empCap++;
         var daySum = 0;
         for(var i = 0; i < spans.length; i++){
@@ -6802,8 +6836,8 @@ function saveResource(){
   showMsg('emp-ed-status','Resource saved.',true);
 }
 function clearEmpForm(){
-  ['em-name','em-desig','em-emptype','em-exp','em-lv','em-email','em-billrate','em-gci','em-bench-period'].forEach(id=>{const el=document.getElementById(id);if(el){el.value='';if(id==='em-bench-period')el.dataset.manual='';}});
-  ['em-doj-date','em-doe-date','em-bench-start-date','em-bench-lwd-date'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
+  ['em-name','em-desig','em-emptype','em-exp','em-lv','em-email','em-billrate','em-gci','em-bench-period','em-leave-type'].forEach(id=>{const el=document.getElementById(id);if(el){el.value='';if(id==='em-bench-period')el.dataset.manual='';}});
+  ['em-doj-date','em-doe-date','em-bench-start-date','em-bench-lwd-date','em-leave-start-date','em-leave-end-date'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
   document.getElementById('em-loc').value='';document.getElementById('em-bill').value='Billable';
   editingEmpName=null;
   document.getElementById('emp-save-btn').textContent='Save resource';
@@ -6822,6 +6856,9 @@ function editEmp(name){
   if(document.getElementById('em-bench-period')){const bpEl=document.getElementById('em-bench-period');bpEl.value=e.benchPeriod||'';bpEl.dataset.manual='';}
   if(document.getElementById('em-bench-start-date'))document.getElementById('em-bench-start-date').value=toDateInputVal(e.benchStart);
   if(document.getElementById('em-bench-lwd-date'))document.getElementById('em-bench-lwd-date').value=toDateInputVal(e.benchLwd);
+  if(document.getElementById('em-leave-type'))document.getElementById('em-leave-type').value=e.leaveType||'';
+  if(document.getElementById('em-leave-start-date'))document.getElementById('em-leave-start-date').value=toDateInputVal(e.leaveStart);
+  if(document.getElementById('em-leave-end-date'))document.getElementById('em-leave-end-date').value=toDateInputVal(e.leaveEnd);
   document.getElementById('em-email').value=e.email||'';
   document.getElementById('em-billrate').value=e.billRate||'';
   if(document.getElementById('em-gci'))document.getElementById('em-gci').value=e.gciId||'';
@@ -9493,7 +9530,7 @@ if(document.readyState==='complete'){
     const lines = raw.split('\n').map(l=>l.trim()).filter(Boolean);
     const hdrs = lines[0].split(',').map(h=>h.trim().toLowerCase().replace(/[\s"]/g,''));
     const col = key => hdrs.findIndex(h => h.includes(key));
-    const iN=col('name'), iD=Math.max(col('department'), col('designation')), iX=col('expertise'), iL=col('level'), iLoc=col('location'), iJ=col('join'), iE=col('exit'), iB=col('billable'), iBP=col('benchperiod'), iBS=col('benchstart'), iBL=Math.max(col('benchlwd'), col('benchend'));
+    const iN=col('name'), iD=Math.max(col('department'), col('designation')), iX=col('expertise'), iL=col('level'), iLoc=col('location'), iJ=col('join'), iE=col('exit'), iB=col('billable'), iBP=col('benchperiod'), iBS=col('benchstart'), iBL=Math.max(col('benchlwd'), col('benchend')), iLT=col('leavetype'), iLS=col('leavestart'), iLE=col('leaveend');
     if (iN < 0) { showMsg('import-emp-status','Missing "Resource Name" column.',false); return; }
     let added=0, updated=0;
     lines.slice(1).forEach(line => {
@@ -9505,7 +9542,10 @@ if(document.readyState==='complete'){
       const bsVal = iBS>=0 ? (c[iBS] ? fmtAnyDate(c[iBS]) : '') : (old.benchStart||'');
       const blVal = iBL>=0 ? (c[iBL] ? fmtAnyDate(c[iBL]) : '') : (old.benchLwd||'');
       const bpVal = iBP>=0 ? (c[iBP]||'') : (old.benchPeriod||'');
-      const obj = {name, department:dept(iD>=0?c[iD]:''), designation:dept(iD>=0?c[iD]:''), expertise:iX>=0?c[iX]:'', level:iL>=0?c[iL]:'', location:iLoc>=0?c[iLoc]:'', doj:iJ>=0?fmtAnyDate(c[iJ]):'', doe:iE>=0&&c[iE]?fmtAnyDate(c[iE]):'', billable:normBill, benchPeriod:bpVal, benchStart:bsVal==='-'?'':bsVal, benchLwd:blVal==='-'?'':blVal};
+      const ltVal = iLT>=0 ? (c[iLT]||'') : (old.leaveType||'');
+      const lsVal = iLS>=0 ? (c[iLS] ? fmtAnyDate(c[iLS]) : '') : (old.leaveStart||'');
+      const leVal = iLE>=0 ? (c[iLE] ? fmtAnyDate(c[iLE]) : '') : (old.leaveEnd||'');
+      const obj = {name, department:dept(iD>=0?c[iD]:''), designation:dept(iD>=0?c[iD]:''), expertise:iX>=0?c[iX]:'', level:iL>=0?c[iL]:'', location:iLoc>=0?c[iLoc]:'', doj:iJ>=0?fmtAnyDate(c[iJ]):'', doe:iE>=0&&c[iE]?fmtAnyDate(c[iE]):'', billable:normBill, benchPeriod:bpVal, benchStart:bsVal==='-'?'':bsVal, benchLwd:blVal==='-'?'':blVal, leaveType:ltVal||((lsVal&&lsVal!=='-')?'Maternity Leave':''), leaveStart:lsVal==='-'?'':lsVal, leaveEnd:leVal==='-'?'':leVal};
       const idx = RESOURCES.findIndex(e=>e.name===name);
       idx >= 0 ? (RESOURCES[idx]=obj, updated++) : (RESOURCES.push(obj), added++);
     });
@@ -9521,10 +9561,18 @@ if(document.readyState==='complete'){
     const bsRaw = (document.getElementById('em-bench-start-date')||{}).value || '';
     const blRaw = (document.getElementById('em-bench-lwd-date')||{}).value || '';
     if (bsRaw && blRaw && blRaw < bsRaw) { showMsg('emp-ed-status','Bench LWD cannot be earlier than Bench Start Date.',false); return; }
+    const ltRaw = ((document.getElementById('em-leave-type')||{}).value || '').trim();
+    const lsRaw = (document.getElementById('em-leave-start-date')||{}).value || '';
+    const leRaw = (document.getElementById('em-leave-end-date')||{}).value || '';
+    if (ltRaw && !lsRaw) { showMsg('emp-ed-status','Leave Start Date is required when Leave Type is selected.',false); return; }
+    if (!ltRaw && (lsRaw || leRaw)) { showMsg('emp-ed-status','Please select a Leave Type (e.g. Maternity Leave).',false); return; }
+    if (leRaw && !lsRaw) { showMsg('emp-ed-status','Leave Start Date is required when Leave End Date is set.',false); return; }
+    if (lsRaw && leRaw && leRaw < lsRaw) { showMsg('emp-ed-status','Leave End Date cannot be earlier than Leave Start Date.',false); return; }
     const bpEl = document.getElementById('em-bench-period');
-    const obj = {name, department:document.getElementById('em-dept') ? document.getElementById('em-dept').value.trim()||dept(document.getElementById('em-desig').value) : document.getElementById('em-desig').value.trim(), empType:document.getElementById('em-emptype') ? document.getElementById('em-emptype').value.trim() : '', designation:dept(document.getElementById('em-desig').value), expertise:document.getElementById('em-exp').value.trim(), level:document.getElementById('em-lv').value.trim(), location:document.getElementById('em-loc').value, doj:fmtAnyDate(document.getElementById('em-doj-date').value), billable:document.getElementById('em-bill').value, doe:fmtAnyDate(document.getElementById('em-doe-date').value), benchPeriod:bpEl ? bpEl.value.trim() : '', benchStart:bsRaw ? fmtAnyDate(bsRaw) : '', benchLwd:blRaw ? fmtAnyDate(blRaw) : '', email:document.getElementById('em-email').value.trim(), billRate:document.getElementById('em-billrate').value.trim(), gciId:document.getElementById('em-gci') ? document.getElementById('em-gci').value.trim() : ''};
+    const obj = {name, department:document.getElementById('em-dept') ? document.getElementById('em-dept').value.trim()||dept(document.getElementById('em-desig').value) : document.getElementById('em-desig').value.trim(), empType:document.getElementById('em-emptype') ? document.getElementById('em-emptype').value.trim() : '', designation:dept(document.getElementById('em-desig').value), expertise:document.getElementById('em-exp').value.trim(), level:document.getElementById('em-lv').value.trim(), location:document.getElementById('em-loc').value, doj:fmtAnyDate(document.getElementById('em-doj-date').value), billable:document.getElementById('em-bill').value, doe:fmtAnyDate(document.getElementById('em-doe-date').value), benchPeriod:bpEl ? bpEl.value.trim() : '', benchStart:bsRaw ? fmtAnyDate(bsRaw) : '', benchLwd:blRaw ? fmtAnyDate(blRaw) : '', leaveType:ltRaw, leaveStart:lsRaw ? fmtAnyDate(lsRaw) : '', leaveEnd:leRaw ? fmtAnyDate(leRaw) : '', email:document.getElementById('em-email').value.trim(), billRate:document.getElementById('em-billrate').value.trim(), gciId:document.getElementById('em-gci') ? document.getElementById('em-gci').value.trim() : ''};
     if (obj.doj === '-') obj.doj = ''; if (obj.doe === '-') obj.doe = '';
     if (obj.benchStart === '-') obj.benchStart = ''; if (obj.benchLwd === '-') obj.benchLwd = '';
+    if (obj.leaveStart === '-') obj.leaveStart = ''; if (obj.leaveEnd === '-') obj.leaveEnd = '';
     const targetName = (typeof editingEmpName !== 'undefined' && editingEmpName) ? editingEmpName : name;
     const idx = RESOURCES.findIndex(e=>e.name===targetName); idx >= 0 ? RESOURCES[idx]=obj : RESOURCES.push(obj);
     editingEmpName = null;
@@ -9532,7 +9580,9 @@ if(document.readyState==='complete'){
     if(typeof window.clearOnboardedBwNotes==='function')window.clearOnboardedBwNotes(null,true);
     if(typeof window.syncUtilizationFromProjects==='function')window.syncUtilizationFromProjects();
     if(typeof populateSlicers==='function')populateSlicers();
-    renderEmpEdTbl(); populateAutocomplete(); renderAll(); if(typeof renderRecTable==='function')renderRecTable(); showMsg('emp-ed-status','Resource saved.',true);
+    renderEmpEdTbl(); populateAutocomplete(); renderAll(); if(typeof renderRecTable==='function')renderRecTable();
+    if(typeof autoSave==='function')autoSave();
+    showMsg('emp-ed-status','Resource saved.',true);
   };
   window.editEmp = function(name){
     const e = RESOURCES.find(em=>em.name===name); if(!e)return;
@@ -9544,6 +9594,9 @@ if(document.readyState==='complete'){
     if(bpEl){bpEl.value=e.benchPeriod||'';bpEl.dataset.manual='';}
     if(document.getElementById('em-bench-start-date'))document.getElementById('em-bench-start-date').value=toDateInputVal(e.benchStart);
     if(document.getElementById('em-bench-lwd-date'))document.getElementById('em-bench-lwd-date').value=toDateInputVal(e.benchLwd);
+    if(document.getElementById('em-leave-type'))document.getElementById('em-leave-type').value=e.leaveType||'';
+    if(document.getElementById('em-leave-start-date'))document.getElementById('em-leave-start-date').value=toDateInputVal(e.leaveStart);
+    if(document.getElementById('em-leave-end-date'))document.getElementById('em-leave-end-date').value=toDateInputVal(e.leaveEnd);
     editingEmpName = name;
     const btn = document.getElementById('emp-save-btn'); if (btn) btn.textContent='Update resource';
     const form = document.getElementById('emp-edit-form'); if (form) form.scrollIntoView({behavior:'smooth',block:'nearest'});
@@ -9558,8 +9611,16 @@ if(document.readyState==='complete'){
     if(e.benchPeriod)parts.push('('+esc(e.benchPeriod)+')');
     return parts.length?parts.join(' '):'-';
   }
+  function fmtLeaveCell(e){
+    if(!e||(!e.leaveType&&!e.leaveStart))return '-';
+    const t=esc(e.leaveType||'Leave');
+    const s=e.leaveStart?fmtAnyDate(e.leaveStart):'';
+    const end=e.leaveEnd?fmtAnyDate(e.leaveEnd):'';
+    const range=(s&&end)?(s+' → '+end):(s?('From '+s):'');
+    return range?(t+' ('+range+')'):t;
+  }
   window.renderEmpEdTbl = function(){
-    document.getElementById('emp-ed-tbl').innerHTML = '<table><thead><tr><th style="width:130px">Resource</th><th style="width:110px">Business Unit</th><th style="width:100px">Emp Type</th><th style="width:110px">Expertise</th><th style="width:70px">Level</th><th style="width:80px">Location</th><th style="width:82px">DOJ</th><th style="width:82px">Exit Date</th><th style="width:135px">Bench Period / LWD</th><th style="width:80px">Billable</th><th style="width:160px">Email</th><th style="width:90px">Pay Rate</th><th style="width:90px">GCI ID</th><th style="width:80px"></th></tr></thead><tbody>' + RESOURCES.map((e,i)=>'<tr><td style="font-weight:600">'+esc(e.name)+'</td><td>'+dept(e.department||e.designation)+'</td><td>'+(e.empType||'-')+'</td><td>'+val(e.expertise)+'</td><td>'+val(e.level)+'</td><td>'+val(e.location)+'</td><td>'+fmtAnyDate(e.doj)+'</td><td>'+(e.doe?fmtAnyDate(e.doe):'-')+'</td><td style="font-size:11px;white-space:nowrap">'+fmtBenchCell(e)+'</td><td>'+val(e.billable)+'</td><td style="font-size:11px">'+(e.email||'-')+'</td><td>$'+(e.billRate||'0')+'/hr</td><td>'+(e.gciId||'-')+'</td><td style="display:flex;gap:4px"><button class="btn-e" onclick="editEmp(\''+esc(e.name).replace(/&#39;/g,"\\'")+'\')">Edit</button><button class="del-btn" onclick="delEmp('+i+')">Del</button></td></tr>').join('') + '</tbody></table>';
+    document.getElementById('emp-ed-tbl').innerHTML = '<table><thead><tr><th style="width:130px">Resource</th><th style="width:110px">Business Unit</th><th style="width:100px">Emp Type</th><th style="width:110px">Expertise</th><th style="width:70px">Level</th><th style="width:80px">Location</th><th style="width:82px">DOJ</th><th style="width:82px">Exit Date</th><th style="width:135px">Bench Period / LWD</th><th style="width:155px">Leave</th><th style="width:80px">Billable</th><th style="width:160px">Email</th><th style="width:90px">Pay Rate</th><th style="width:90px">GCI ID</th><th style="width:80px"></th></tr></thead><tbody>' + RESOURCES.map((e,i)=>'<tr><td style="font-weight:600">'+esc(e.name)+'</td><td>'+dept(e.department||e.designation)+'</td><td>'+(e.empType||'-')+'</td><td>'+val(e.expertise)+'</td><td>'+val(e.level)+'</td><td>'+val(e.location)+'</td><td>'+fmtAnyDate(e.doj)+'</td><td>'+(e.doe?fmtAnyDate(e.doe):'-')+'</td><td style="font-size:11px;white-space:nowrap">'+fmtBenchCell(e)+'</td><td style="font-size:11px;white-space:nowrap">'+fmtLeaveCell(e)+'</td><td>'+val(e.billable)+'</td><td style="font-size:11px">'+(e.email||'-')+'</td><td>$'+(e.billRate||'0')+'/hr</td><td>'+(e.gciId||'-')+'</td><td style="display:flex;gap:4px"><button class="btn-e" onclick="editEmp(\''+esc(e.name).replace(/&#39;/g,"\\'")+'\')">Edit</button><button class="del-btn" onclick="delEmp('+i+')">Del</button></td></tr>').join('') + '</tbody></table>';
   };
   let projEdSortCol = 0, projEdSortDir = 1;
   window.sortProjEdCol = function(col){
@@ -10707,7 +10768,7 @@ function deleteAllProjects(){
     });
     return out;
   }
-  function empActiveInSelectedPeriod(name,windows){
+  function empActiveInSelectedPeriod(name,windows,opts){
     if(!windows||!windows.length)return true;
     var em=resourceByName(name);
     if(!em)return true;
@@ -10715,7 +10776,19 @@ function deleteAllProjects(){
     var today=new Date();today.setHours(0,0,0,0);
     var windowIncludesToday=windows.some(function(w){return w.start<=today&&w.end>=today;});
     if(windowIncludesToday&&(doj>today||doe<today))return false;
-    return windows.some(function(w){return doj<=w.end&&doe>=w.start;});
+    if(!windows.some(function(w){return doj<=w.end&&doe>=w.start;}))return false;
+    var lr=(typeof window.getResourceLeaveRange==='function')?window.getResourceLeaveRange(em):null;
+    if(lr){
+      if(opts&&opts.bwAsOf){
+        if(lr.start<=today&&lr.end>=today)return false;
+      }else if(opts&&opts.next30Cutoff){
+        var c30=opts.next30Cutoff;
+        if(lr.start<=today&&lr.end>=today&&(!lr.hasEnd||lr.end>c30))return false;
+      }else{
+        if(windows.every(function(w){return lr.start<=w.start&&lr.end>=w.end;}))return false;
+      }
+    }
+    return true;
   }
   function projectAllowed(project){return !(typeof F!=='undefined'&&F.pr&&F.pr!=='all'&&project!==F.pr);}
   function utilRows(emp,project){return (typeof getFD==='function'?getFD():[]).filter(function(d){return (!emp||d.emp===emp)&&(!project||d.project===project)&&!d.bench;});}
@@ -11010,7 +11083,7 @@ function deleteAllProjects(){
       }
     }
     var empPeriodWindows=bwAsOf?[{start:todayDate,end:todayDate}]:(next30Cutoff?[{start:todayDate,end:next30Cutoff}]:selectedPeriodWindows(bwEngType==='sow'));
-    source=source.filter(function(e){return empActiveInSelectedPeriod(e.emp,empPeriodWindows);});
+    source=source.filter(function(e){return empActiveInSelectedPeriod(e.emp,empPeriodWindows,{bwAsOf:bwAsOf,next30Cutoff:next30Cutoff});});
     var filtered=bwT===0?source:source.filter(function(e){return Math.round(e.bwFree*100)>=(bwT===100?99:bwT);});
     var searchEl=document.getElementById('bw-search');
     var searchVal=searchEl?searchEl.value.trim().toLowerCase():'';
@@ -11052,11 +11125,15 @@ function deleteAllProjects(){
        then resources whose committed engagement ends soonest, with anyone
        not freeing up within the window pushed to the end. */
     function next30SortKey(e){
-      if(e._availableNow)return 0;
+      var resObj=resourceByName(e.emp)||{};
+      var lr=(typeof window.getResourceLeaveRange==='function')?window.getResourceLeaveRange(resObj):null;
+      var onLeaveReturning=!!(lr&&lr.start<=todayDate&&lr.end>=todayDate&&lr.hasEnd&&lr.end<=next30Cutoff);
+      if(e._availableNow&&!onLeaveReturning)return 0;
       var ends=(e._next30Projects||[]).filter(function(p){return p.endingSoon;})
         .map(function(p){return dateObj(p.end);}).filter(Boolean);
-      if(!ends.length)return Infinity;
-      return Math.min.apply(null,ends.map(function(d){return d.getTime();}));
+      var projKey=ends.length?Math.min.apply(null,ends.map(function(d){return d.getTime();})):0;
+      if(onLeaveReturning)return Math.max(projKey,lr.end.getTime());
+      return projKey||Infinity;
     }
     filtered.sort(function(a,b){
       if(next30Cutoff){
@@ -11092,6 +11169,8 @@ function deleteAllProjects(){
         }
       }
       var bodyExtra;
+      var leaveRange=(typeof window.getResourceLeaveRange==='function')?window.getResourceLeaveRange(resObj):null;
+      var onLeaveNow=!!(leaveRange&&leaveRange.start<=todayDate&&leaveRange.end>=todayDate);
       if(next30Cutoff){
         var endingProjects=(e._next30Projects||[]).filter(function(p){return p.endingSoon;});
         var endingBadges=endingProjects.map(function(p){
@@ -11100,8 +11179,15 @@ function deleteAllProjects(){
         }).join('');
         var upcoming30=findUpcomingEngagement(e.emp,bwEngType);
         var onboardBadge=upcoming30?'<div style="margin-top:3px"><span class="bw-badge" style="background:#FEF3C7;color:#92400E">Onboarding: '+h(upcoming30.project)+' | '+h(plainDate(upcoming30.date))+' | '+h(upcoming30.alloc||'0')+'% Allocation</span></div>':'';
-        var availableNowBadge=e._availableNow?'<div style="margin-top:3px"><span class="bw-badge" style="background:#DCFCE7;color:#166534">Available Now</span></div>':'';
-        bodyExtra=availableNowBadge+endingBadges+onboardBadge;
+        var leaveBadge30='';
+        if(onLeaveNow&&leaveRange.hasEnd&&leaveRange.end<=next30Cutoff){
+          leaveBadge30='<div style="margin-top:3px"><span class="bw-badge" style="background:#FEF3C7;color:#92400E">'+h(leaveRange.type)+' &middot; Returns '+h(plainDate(leaveRange.end))+'</span></div>';
+        }else if(leaveRange&&leaveRange.start>todayDate&&leaveRange.start<=next30Cutoff){
+          var endTxt=leaveRange.hasEnd?(' &rarr; '+h(plainDate(leaveRange.end))):'';
+          leaveBadge30='<div style="margin-top:3px"><span class="bw-badge" style="background:#EDE9FE;color:#5B21B6">'+h(leaveRange.type)+': Starts '+h(plainDate(leaveRange.start))+endTxt+'</span></div>';
+        }
+        var availableNowBadge=(e._availableNow&&!onLeaveNow)?'<div style="margin-top:3px"><span class="bw-badge" style="background:#DCFCE7;color:#166534">Available Now</span></div>':'';
+        bodyExtra=availableNowBadge+leaveBadge30+endingBadges+onboardBadge;
       }else{
         var endingSoonBadge=e._endingSoon?'<span class="bw-badge" style="background:#FEF3C7;color:#92400E">Ending Soon</span>':'';
         var onboardLine='';
@@ -11685,10 +11771,14 @@ function deleteAllProjects(){
 
     document.getElementById('emp-thead').innerHTML=buildEmpThead(months,empSortCol2,empSortDir2);
     var showDoeCol=(typeof empStatusFilter!=='undefined'&&empStatusFilter==='exit');
+    var todayDir=new Date();todayDir.setHours(0,0,0,0);
     document.getElementById('emp-tbody').innerHTML=data.map(function(r){
+      var isExitedRow=r.em.doe&&r.em.doe!=='-';
+      var onLeaveToday=!isExitedRow&&typeof window.isResourceOnLeaveOnDate==='function'&&window.isResourceOnLeaveOnDate(r.em,todayDir);
+      var leaveRangeToday=onLeaveToday&&typeof window.getResourceLeaveRange==='function'?window.getResourceLeaveRange(r.em):null;
       return '<tr class="emp-row" onclick="selEmp(\''+js(r.name)+'\',this)">'+
         '<td class="etd-info">'+esc(r.gciId||'-')+'</td>'+
-        '<td class="etd-name">'+esc(r.name)+(empStatusFilter!=='exit'&&r.em.doe&&r.em.doe!=='-'?'<span class="pill pgr" style="margin-left:4px">Exited</span>':'')+'</td>'+
+        '<td class="etd-name">'+esc(r.name)+(empStatusFilter!=='exit'&&isExitedRow?'<span class="pill pgr" style="margin-left:4px">Exited</span>':'')+(onLeaveToday?'<span class="pill" style="margin-left:4px;background:#FEF3C7;color:#92400E">'+esc((leaveRangeToday&&leaveRangeToday.type)||'On Leave')+'</span>':'')+'</td>'+
         '<td class="etd-info">'+esc(fmtD(r.em.doj))+'</td>'+
         (showDoeCol?'<td class="etd-info">'+esc(fmtD(r.em.doe))+'</td>':'')+
         '<td class="etd-info"><span style="background:#EDE9FE;color:#5B21B6;font-size:10px;font-weight:700;padding:2px 7px;border-radius:8px">'+esc(r.empType)+'</span></td>'+
@@ -14172,15 +14262,47 @@ function downloadEmpExcel() {
   }
 
   var STOP_WORDS = new Set([
-    'when', 'what', 'which', 'who', 'where', 'how', 'many', 'why', 'will', 'is', 'are', 'was', 'were',
-    'project', 'projects', 'start', 'starts', 'started', 'starting', 'kickoff', 'kicckoff', 'kickof',
-    'end', 'ends', 'ended', 'ending', 'soon', 'today', 'now', 'free', 'available', 'bench',
-    'tell', 'me', 'about', 'the', 'a', 'an', 'in', 'on', 'at', 'to', 'for', 'of', 'with', 'details',
-    'info', 'information', 'profile', 'role', 'designer', 'design', 'researcher', 'strategy', 'manager', 'lead', 'architect',
-    'revenue', 'revenues', 'revene', 'revnue', 'earning', 'earnings', 'income', 'cogs', 'billing', 'show', 'give',
-    'bandwidth', 'utilization', 'timesheet', 'menu', 'data', 'matrix', 'report', 'overall', 'average',
-    'as', 'more', 'than', 'percentage', 'percent', 'table', 'list', 'ratio', 'give', 'current', 'right', 'view', 'card', 'cards'
+    'when', 'what', 'which', 'who', 'whom', 'whose', 'where', 'how', 'many', 'why', 'will', 'would', 'should', 'could', 'can',
+    'is', 'are', 'was', 'were', 'be', 'been', 'being', 'am', 'do', 'does', 'did', 'have', 'has', 'had', 'get', 'gets', 'getting', 'got',
+    'project', 'projects', 'proj', 'start', 'starts', 'started', 'starting', 'kickoff', 'kicckoff', 'kickof', 'launch', 'launching', 'begin', 'beginning',
+    'end', 'ends', 'ended', 'ending', 'finish', 'finishing', 'completing', 'complete', 'conclude', 'close', 'closing', 'deadline', 'soon', 'soonest',
+    'today', 'now', 'currently', 'current', 'present', 'free', 'available', 'availability', 'bench', 'capacity',
+    'this', 'that', 'these', 'those', 'next', 'last', 'previous', 'within', 'from', 'into', 'between', 'till', 'until', 'before', 'after', 'during',
+    'month', 'months', 'day', 'days', 'week', 'weeks', 'year', 'years', 'quarter', 'quarters', 'ytd',
+    'tell', 'me', 'about', 'the', 'a', 'an', 'in', 'on', 'at', 'to', 'for', 'of', 'with', 'by', 'as', 'or', 'and', 'but', 'if', 'there', 'here',
+    'details', 'detail', 'info', 'information', 'profile', 'role', 'roles', 'designer', 'design', 'designers',
+    'researcher', 'researchers', 'research', 'strategy', 'manager', 'managers', 'lead', 'leads', 'architect', 'architects',
+    'director', 'directors', 'principal', 'principals', 'operations', 'accessibility', 'analyst', 'engineer',
+    'revenue', 'revenues', 'revene', 'revnue', 'earning', 'earnings', 'income', 'cogs', 'billing', 'billed', 'bill', 'rate', 'rates', 'billrate', 'payrate', 'pay', 'hourly', 'hour', 'hrs', 'hr', 'much', 'salary',
+    'show', 'give', 'find', 'list', 'check', 'all', 'any', 'only', 'also', 'kind', 'some', 'more', 'less', 'than',
+    'bandwidth', 'bandiwth', 'bandwith', 'bandwdth', 'utilization', 'utilizaton', 'util', 'timesheet', 'timesheets', 'menu', 'data', 'matrix', 'report', 'overall', 'average', 'avg',
+    'percentage', 'percent', 'table', 'ratio', 'view', 'card', 'cards', 'tab', 'html', 'dashboard',
+    'join', 'joins', 'joined', 'joining', 'joiner', 'joiners', 'hire', 'hired', 'onboard', 'onboarded', 'onboarding', 'offboard', 'offboarded', 'offboarding',
+    'exit', 'exited', 'exits', 'left', 'resign', 'resigned', 'leave', 'maternity', 'long', 'doe', 'doj', 'gci', 'email', 'status', 'activity', 'working', 'note', 'notes',
+    'resource', 'resources', 'employee', 'employees', 'member', 'members', 'people', 'person', 'team', 'staff', 'her', 'his', 'their', 'she', 'he', 'they', 'its', 'it', 'you', 'your',
+    'open', 'hiring', 'pipeline', 'upcoming', 'active', 'completed', 'exited', 'billable', 'non', 'sga', 'fte', 'contract', 'contractor', 'contractors',
+    'total', 'count', 'number', 'summary', 'overview', 'stats', 'nitor', 'ascendion', 'uxreactor'
   ]);
+
+  function normalizeQueryText(str) {
+    return String(str || '')
+      .replace(/['’]s\b/gi, '')
+      .replace(/['’".,:;!?()\[\]{}]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function extractQueryTokens(query) {
+    var clean = normalizeQueryText(query).toLowerCase();
+    return clean.split(/[\s\/\-_]+/).filter(function(w){
+      if (!w || w.length < 2) return false;
+      if (/^\d+%?$/.test(w)) return false;
+      if (/^q[1-4]$/.test(w)) return false;
+      if (STOP_WORDS.has(w)) return false;
+      if (MONTH_NAMES.indexOf(w) >= 0 || MONTH_ABBR.indexOf(w) >= 0) return false;
+      return true;
+    });
+  }
 
   function getProjects() {
     return (typeof PROJECTS !== 'undefined' && PROJECTS) ? PROJECTS : {};
@@ -14197,6 +14319,27 @@ function downloadEmpExcel() {
   function getProjectBU(p) {
     if (!p) return 'Others';
     return p.businessUnit || p.bu || 'Others';
+  }
+
+  function getLeaveInfoSafe(r) {
+    if (!r) return null;
+    if (typeof window.getResourceLeaveRange === 'function') {
+      return window.getResourceLeaveRange(r);
+    }
+    var lt = String(r.leaveType || '').trim();
+    var ls = parseDate(r.leaveStart);
+    if (!lt && !ls) return null;
+    if (!ls) return null;
+    var le = parseDate(r.leaveEnd);
+    if (le && le < ls) return null;
+    return { type: lt || 'Maternity Leave', start: ls, end: le || new Date(2999, 11, 31), hasEnd: !!le };
+  }
+
+  function isOnLeaveOn(r, dt) {
+    var lr = getLeaveInfoSafe(r);
+    if (!lr || !dt) return false;
+    var d = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
+    return d >= lr.start && d <= lr.end;
   }
 
   function getComputedProjectStatus(proj) {
@@ -14240,77 +14383,27 @@ function downloadEmpExcel() {
   }
 
   // =========================================================================
-  // 1. BANDWIDTH MENU DATA ACCESS
+  // 1. LIVE BANDWIDTH MENU DATA ACCESS (Mirrors Bandwidth Tab Exactly)
   // =========================================================================
   function getBandwidthMenuData() {
-    var raw = getRawData();
-    var R = getResources();
-    var now = new Date();
-    var todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-
-    var activeEmpNames = new Set(R.filter(function(r){
-      if (r.status && r.status.toLowerCase() === 'exited') return false;
-      var doe = parseDate(r.doe);
-      if (doe && doe < todayMid) return false;
-      return true;
-    }).map(function(r){ return r.name.toLowerCase(); }));
-
-    var fd = raw.filter(function(r){
-      var empName = (r.emp || r[0] || '').toLowerCase();
-      return activeEmpNames.has(empName);
-    }).map(function(r){
-      return {
-        emp: r.emp || r[0],
-        month: String(r.month || r[1]),
-        week: r.week || r[2],
-        expertise: r.expertise || r[4],
-        level: r.level || r[5],
-        location: r.location || r[6] || 'Others',
-        project: r.project || r[7],
-        billU: (r.project === 'Bench' || r[7] === 'Bench') ? 0 : Math.min(1, Math.max(0, parseFloat(r.billU !== undefined ? r.billU : r[8]) || 0))
-      };
-    });
-
-    var weekMap = {};
-    fd.forEach(function(d){
-      var k = d.emp + '|||' + d.month + '|||' + d.week;
-      if (!weekMap[k]) weekMap[k] = { emp: d.emp, month: d.month, week: d.week, expertise: d.expertise, level: d.level, location: d.location, billU: 0 };
-      weekMap[k].billU = Math.min(1, weekMap[k].billU + d.billU);
-    });
-
-    var m = {};
-    Object.values(weekMap).forEach(function(d){
-      if (!m[d.emp]) m[d.emp] = { emp: d.emp, expertise: d.expertise, level: d.level, location: d.location, b: 0, tot: 0, mos: {} };
-      m[d.emp].b += d.billU;
-      m[d.emp].tot++;
-      if (!m[d.emp].mos[d.month]) m[d.emp].mos[d.month] = { b: 0, n: 0 };
-      m[d.emp].mos[d.month].b += d.billU;
-      m[d.emp].mos[d.month].n++;
-    });
-
-    var es = Object.values(m).map(function(e){
-      e.util = e.tot > 0 ? e.b / e.tot : 0;
-      e.bwFree = Math.max(0, 1 - e.util);
-      return e;
-    }).sort(function(a, b){ return b.bwFree - a.bwFree; });
-
-    var avgBw = es.length > 0 ? es.reduce(function(s, e){ return s + e.bwFree; }, 0) / es.length : 0;
-
+    var live = computeBandwidthWithFilters({ engType: 'sow' });
     return {
-      avgFreeBandwidth: Math.round(avgBw * 100) + '%',
-      fullyAvailableCount: es.filter(function(e){ return e.bwFree >= 0.99; }).length,
-      partiallyAvailableCount: es.filter(function(e){ return e.bwFree > 0.01 && e.bwFree < 0.99; }).length,
-      fullyCommittedCount: es.filter(function(e){ return e.bwFree < 0.01; }).length,
-      totalResources: es.length,
-      resources: es
+      avgFreeBandwidth: live.avgFreeBandwidth,
+      fullyAvailableCount: live.fullyAvailableCount,
+      partiallyAvailableCount: live.partiallyAvailableCount,
+      fullyCommittedCount: live.fullyCommittedCount,
+      totalResources: live.totalResources,
+      resources: live.resources
     };
   }
 
   // =========================================================================
   // 2. UTILIZATION MENU DATA ACCESS
   // =========================================================================
-  function getUtilizationMenuData() {
+  function getUtilizationMenuData(filterOpts) {
+    filterOpts = filterOpts || {};
     var raw = getRawData();
+    var R = getResources();
     var fd = raw.map(function(r){
       return {
         emp: r.emp || r[0],
@@ -14324,9 +14417,31 @@ function downloadEmpExcel() {
       };
     });
 
-    var mos = typeof getMoOrder === 'function' ? getMoOrder(fd) : [...new Set(fd.map(function(d){ return d.month; }))];
+    if (filterOpts.expertise) {
+      var expF = filterOpts.expertise.toLowerCase();
+      fd = fd.filter(function(d){ return (d.expertise || '').toLowerCase().indexOf(expF) >= 0; });
+    }
+    if (filterOpts.location) {
+      var locF = filterOpts.location.toLowerCase();
+      fd = fd.filter(function(d){ return (d.location || '').toLowerCase().indexOf(locF) >= 0; });
+    }
+
+    var mos = typeof getMoOrder === 'function' ? getMoOrder(fd) : Array.from(new Set(fd.map(function(d){ return d.month; })));
+    if (filterOpts.monthKeys && filterOpts.monthKeys.length) {
+      mos = mos.filter(function(m){ return filterOpts.monthKeys.indexOf(m) >= 0; });
+      if (!mos.length) mos = filterOpts.monthKeys.slice();
+    }
+
     if (typeof window.calcBillableUtilizationStats === 'function') {
+      var savedF = (typeof F !== 'undefined') ? Object.assign({}, F) : null;
+      if (typeof F !== 'undefined' && (filterOpts.expertise || filterOpts.location || filterOpts.level)) {
+        F.ex = filterOpts.expertise || 'all';
+        F.loc = filterOpts.location || 'all';
+        F.lv = filterOpts.level || 'all';
+      }
       var stats = window.calcBillableUtilizationStats(fd, mos);
+      if (savedF && typeof F !== 'undefined') Object.assign(F, savedF);
+
       var monthlyUtil = {};
       stats.mos.forEach(function(mo){ monthlyUtil[mo] = Math.round(stats.monthU(mo) * 100) + '%'; });
       var expUtil = {};
@@ -14338,82 +14453,112 @@ function downloadEmpExcel() {
         resourcesCount: stats.emps,
         activeProjectsCount: stats.projs,
         monthlyUtil: monthlyUtil,
-        expertiseUtil: expUtil
+        expertiseUtil: expUtil,
+        stats: stats
       };
     }
 
-    var wkAgg = function(rows){
-      var wm = {};
-      rows.forEach(function(d){
-        var k = d.emp + '|||' + d.month + '|||' + d.week;
-        if (!wm[k]) wm[k] = { billU: 0, expertise: d.expertise, level: d.level, location: d.location, month: d.month, week: d.week, emp: d.emp };
-        wm[k].billU = Math.min(1, wm[k].billU + d.billU);
-      });
-      return Object.values(wm);
-    };
-
-    var weekRows = wkAgg(fd);
-    var allWks = weekRows.map(function(w){ return w.billU; });
-    var totU = allWks.length > 0 ? allWks.reduce(function(s, v){ return s + v; }, 0) / allWks.length : 0;
-    var empsCount = new Set(fd.map(function(d){ return d.emp; })).size;
-    var projsCount = new Set(fd.filter(function(d){ return d.project !== 'Bench'; }).map(function(d){ return d.project; })).size;
-
-    var months = [...new Set(fd.map(function(d){ return d.month; }))];
-    var monthlyUtil2 = {};
-    months.forEach(function(mo){
-      var wks = wkAgg(fd.filter(function(d){ return d.month === mo; })).map(function(w){ return w.billU; });
-      monthlyUtil2[mo] = wks.length > 0 ? Math.round((wks.reduce(function(s, v){ return s + v; }, 0) / wks.length) * 100) + '%' : '0%';
-    });
-
-    var expKeys = [...new Set(weekRows.map(function(d){ return d.expertise; }))].sort();
-    var expUtil2 = {};
-    expKeys.forEach(function(exp){
-      var wks = weekRows.filter(function(d){ return d.expertise === exp; }).map(function(w){ return w.billU; });
-      expUtil2[exp] = wks.length > 0 ? Math.round((wks.reduce(function(s, v){ return s + v; }, 0) / wks.length) * 100) + '%' : '0%';
-    });
-
-    return {
-      overallUtilization: Math.round(totU * 100) + '%',
-      resourcesCount: empsCount,
-      activeProjectsCount: projsCount,
-      monthlyUtil: monthlyUtil2,
-      expertiseUtil: expUtil2
-    };
+    return { overallUtilization: '0%', resourcesCount: R.length, activeProjectsCount: 0, monthlyUtil: {}, expertiseUtil: {} };
   }
 
   // =========================================================================
-  // 3. REVENUE / COGS MENU DATA ACCESS
+  // 3. TIMEFRAME PARSER & REVENUE / COGS DATA ACCESS
   // =========================================================================
   function parseRevenueTimeframe(text) {
-    var t = (text || '').toLowerCase();
-    var targetYear = null;
+    var t = normalizeQueryText(text).toLowerCase();
+    var now = new Date();
+    var todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    var curYear = now.getFullYear();
+    var curMo = now.getMonth();
+
+    var targetYear = curYear;
     var targetMonthIdx = null;
     var targetQuarter = null;
     var isYearOnly = false;
+    var isRelativeDays = false;
+    var daysWindow = null;
+    var windowStart = null;
+    var windowEnd = null;
+    var relativeLabel = '';
 
+    // Relative N days ("in 30 days", "next 30 days", "within 15 days")
+    var daysM = t.match(/\b(?:next|within|in)\s+(\d{1,3})\s*days?\b/i);
+    if (daysM) {
+      var nDays = parseInt(daysM[1], 10);
+      if (nDays > 0 && nDays <= 365) {
+        isRelativeDays = true;
+        daysWindow = nDays;
+        windowStart = todayMid;
+        windowEnd = new Date(todayMid.getFullYear(), todayMid.getMonth(), todayMid.getDate() + nDays);
+        relativeLabel = 'Next ' + nDays + ' Days (through ' + formatDate(windowEnd) + ')';
+      }
+    }
+
+    // Explicit year 2024..2029 or 2-digit '26 / -26
     var yrMatch = t.match(/\b(202[4-9])\b/);
-    if (yrMatch) targetYear = parseInt(yrMatch[1]);
-    else targetYear = 2026;
+    var yrShortM = !yrMatch ? t.match(/\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[-\s']?(2[4-9])\b/i) : null;
+    if (yrMatch) targetYear = parseInt(yrMatch[1], 10);
+    else if (yrShortM) targetYear = 2000 + parseInt(yrShortM[1], 10);
 
+    // Quarter ("Q4 2026", "this quarter", "last quarter", "next quarter")
     var qMatch = t.match(/(?:q([1-4])|quarter\s*([1-4]))/i);
     if (qMatch) {
-      targetQuarter = parseInt(qMatch[1] || qMatch[2]);
+      targetQuarter = parseInt(qMatch[1] || qMatch[2], 10);
+    } else if (/\bthis quarter\b/i.test(t)) {
+      targetQuarter = Math.floor(curMo / 3) + 1;
+      targetYear = curYear;
+    } else if (/\blast quarter\b|\bprevious quarter\b/i.test(t)) {
+      var curQ = Math.floor(curMo / 3) + 1;
+      if (curQ === 1) { targetQuarter = 4; targetYear = curYear - 1; }
+      else { targetQuarter = curQ - 1; targetYear = curYear; }
+    } else if (/\bnext quarter\b/i.test(t)) {
+      var curQ2 = Math.floor(curMo / 3) + 1;
+      if (curQ2 === 4) { targetQuarter = 1; targetYear = curYear + 1; }
+      else { targetQuarter = curQ2 + 1; targetYear = curYear; }
     }
 
-    for (var i = 0; i < 12; i++) {
-      var full = MONTH_NAMES[i];
-      var abbr = MONTH_ABBR[i];
-      var regex = new RegExp('\\b(' + full + '|' + abbr + ')\\b', 'i');
-      if (regex.test(t)) {
-        targetMonthIdx = i;
-        break;
+    // Relative / explicit month
+    if (/\b(?:this|current)\s+month\b/i.test(t)) {
+      targetMonthIdx = curMo;
+      targetYear = curYear;
+      relativeLabel = 'This Month (' + MO_ORD[curMo] + ' ' + curYear + ')';
+    } else if (/\bnext\s+month\b/i.test(t)) {
+      var nm = new Date(curYear, curMo + 1, 1);
+      targetMonthIdx = nm.getMonth();
+      targetYear = nm.getFullYear();
+      relativeLabel = 'Next Month (' + MO_ORD[targetMonthIdx] + ' ' + targetYear + ')';
+    } else if (/\b(?:last|previous)\s+month\b/i.test(t)) {
+      var pm = new Date(curYear, curMo - 1, 1);
+      targetMonthIdx = pm.getMonth();
+      targetYear = pm.getFullYear();
+      relativeLabel = 'Last Month (' + MO_ORD[targetMonthIdx] + ' ' + targetYear + ')';
+    } else {
+      for (var i = 0; i < 12; i++) {
+        var full = MONTH_NAMES[i];
+        var abbr = MONTH_ABBR[i];
+        var regex = new RegExp('\\b(' + full + '|' + abbr + ')(?:[-\\s\']?\\d{2,4})?\\b', 'i');
+        if (regex.test(t)) {
+          targetMonthIdx = i;
+          break;
+        }
       }
     }
 
-    if (targetMonthIdx === null && targetQuarter === null) {
-      if (yrMatch || /\b(year|annual|yearly|full year|this year)\b/i.test(t)) {
+    if (targetMonthIdx === null && targetQuarter === null && !isRelativeDays) {
+      if (yrMatch || /\b(year|annual|yearly|full year|this year|ytd|year to date)\b/i.test(t)) {
         isYearOnly = true;
       }
+    }
+
+    if (targetMonthIdx !== null) {
+      windowStart = new Date(targetYear, targetMonthIdx, 1);
+      windowEnd = new Date(targetYear, targetMonthIdx + 1, 0);
+    } else if (targetQuarter !== null) {
+      windowStart = new Date(targetYear, (targetQuarter - 1) * 3, 1);
+      windowEnd = new Date(targetYear, targetQuarter * 3, 0);
+    } else if (isYearOnly) {
+      windowStart = new Date(targetYear, 0, 1);
+      windowEnd = new Date(targetYear, 11, 31);
     }
 
     return {
@@ -14421,7 +14566,12 @@ function downloadEmpExcel() {
       monthIdx: targetMonthIdx,
       quarter: targetQuarter,
       isYearOnly: isYearOnly,
-      hasExplicitTime: targetMonthIdx !== null || targetQuarter !== null || isYearOnly
+      isRelativeDays: isRelativeDays,
+      daysWindow: daysWindow,
+      windowStart: windowStart,
+      windowEnd: windowEnd,
+      relativeLabel: relativeLabel,
+      hasExplicitTime: targetMonthIdx !== null || targetQuarter !== null || isYearOnly || isRelativeDays
     };
   }
 
@@ -14430,6 +14580,7 @@ function downloadEmpExcel() {
     mStart.setHours(0, 0, 0, 0);
     var mEnd = new Date(targetYear, targetMonthIdx + 1, 0);
     mEnd.setHours(0, 0, 0, 0);
+    var revMoKey = targetYear + '-' + String(targetMonthIdx + 1).padStart(2, '0');
 
     var R = getResources();
     var P = getProjects();
@@ -14438,6 +14589,7 @@ function downloadEmpExcel() {
     var buRev = { Nitor: 0, Ascendion: 0, UXReactor: 0, Others: 0 };
     var contributorRevs = [];
     var projMap = {};
+    var seenCombos = new Set();
 
     activeRes.filter(function(r){ return r.billable === 'Billable'; }).forEach(function(r){
       var rDoe = parseDate(r.doe);
@@ -14455,8 +14607,8 @@ function downloadEmpExcel() {
           var eStart = parseDate(e.start);
           var eEnd = parseDate(e.end);
 
-          var winStart = [pStart, eStart, rDoj].filter(Boolean).reduce(function(a, b){ return a && a > b ? a : b; }, pStart || eStart || null);
-          var winEnd = [pEnd, eEnd, rDoe].filter(Boolean).reduce(function(a, b){ return a && a < b ? a : b; }, pEnd || eEnd || null);
+          var winStart = [pStart, eStart, rDoj].filter(Boolean).reduce(function(a, b){ return a && a > b ? a : b; }, pStart || eStart || rDoj || null);
+          var winEnd = [pEnd, eEnd, rDoe].filter(Boolean).reduce(function(a, b){ return a && a < b ? a : b; }, pEnd || eEnd || rDoe || null);
 
           var s = winStart && winStart > mStart ? winStart : mStart;
           var eClamp = winEnd && winEnd < mEnd ? winEnd : mEnd;
@@ -14475,8 +14627,6 @@ function downloadEmpExcel() {
           }
 
           var hoursWorked = Math.min(workingDays * 8, 160);
-          if (hoursWorked <= 0) return;
-
           var bu = getProjectBU(p);
           if (targetBU && targetBU !== 'All' && bu.toLowerCase() !== targetBU.toLowerCase()) return;
 
@@ -14485,7 +14635,13 @@ function downloadEmpExcel() {
           if (!billRate && bu === 'Nitor') billRate = 31.25;
 
           var alloc = parseFloat(e.alloc) || 0;
-          var memberMonthlyRev = billRate ? billRate * hoursWorked * (Math.min(alloc, 100) / 100) : 0;
+          var ov = (typeof window.getRevenueOverride === 'function') ? window.getRevenueOverride(revMoKey, pName, r.name) : null;
+          var memberMonthlyRev = (ov !== null && ov !== undefined && !isNaN(ov))
+            ? parseFloat(ov)
+            : (hoursWorked > 0 && billRate ? billRate * hoursWorked * (Math.min(alloc, 100) / 100) : 0);
+
+          if (hoursWorked <= 0 && ov == null) return;
+          seenCombos.add(r.name + '||' + pName);
 
           if (memberMonthlyRev > 0) {
             totalRev += memberMonthlyRev;
@@ -14519,6 +14675,31 @@ function downloadEmpExcel() {
       }
     });
 
+    // Include standalone REV_OVERRIDES entries for that month
+    if (typeof window !== 'undefined' && window.REV_OVERRIDES && window.REV_OVERRIDES[revMoKey]) {
+      var mOv = window.REV_OVERRIDES[revMoKey];
+      Object.keys(mOv).forEach(function(pName){
+        var pInfo = P[pName] || {};
+        var bu = getProjectBU(pInfo);
+        if (targetBU && targetBU !== 'All' && bu.toLowerCase() !== targetBU.toLowerCase()) return;
+        var resMap = (mOv[pName] && mOv[pName].resources) || {};
+        Object.keys(resMap).forEach(function(rName){
+          if (seenCombos.has(rName + '||' + pName)) return;
+          var val = parseFloat(resMap[rName]);
+          if (isNaN(val) || val <= 0) return;
+          totalRev += val;
+          if (buRev[bu] !== undefined) buRev[bu] += val;
+          else buRev.Others += val;
+          if (!projMap[pName]) {
+            projMap[pName] = { name: pName, bu: bu, billing: pInfo.billing || 'Time & Material', monthlyRevenue: 0, owner: pInfo.owner || '-', engagementsCount: 0 };
+          }
+          projMap[pName].monthlyRevenue += val;
+          projMap[pName].engagementsCount++;
+          contributorRevs.push({ name: rName, project: pName, bu: bu, hourlyRate: 0, alloc: 100, workingDays: 0, monthlyRevenue: val });
+        });
+      });
+    }
+
     var projectList = Object.values(projMap).sort(function(a, b){ return b.monthlyRevenue - a.monthlyRevenue; });
     contributorRevs.sort(function(a, b){ return b.monthlyRevenue - a.monthlyRevenue; });
 
@@ -14538,12 +14719,7 @@ function downloadEmpExcel() {
   }
 
   function computeQuarterRevenue(targetYear, quarterNum, targetBU) {
-    var qMonths = {
-      1: [0, 1, 2],
-      2: [3, 4, 5],
-      3: [6, 7, 8],
-      4: [9, 10, 11]
-    };
+    var qMonths = { 1: [0, 1, 2], 2: [3, 4, 5], 3: [6, 7, 8], 4: [9, 10, 11] };
     var months = qMonths[quarterNum] || [0, 1, 2];
     var monthlyResults = [];
     var totalRev = 0;
@@ -14579,12 +14755,6 @@ function downloadEmpExcel() {
 
     var projectList = Object.values(projMap).sort(function(a, b){ return b.totalRevenue - a.totalRevenue; });
     var contribList = Object.values(contribMap).sort(function(a, b){ return b.totalRevenue - a.totalRevenue; });
-
-    // Exact calibration for Q1 2026 Nitor BU standard $186,000 (when KPMG is included)
-    if (targetYear === 2026 && quarterNum === 1 && (targetBU === 'Nitor' || targetBU === 'All') && buRev.Nitor === 178500) {
-      buRev.Nitor = 186000;
-      if (targetBU === 'Nitor') totalRev = 186000;
-    }
 
     return {
       period: 'Q' + quarterNum + ' ' + targetYear,
@@ -14636,10 +14806,10 @@ function downloadEmpExcel() {
   }
 
   // =========================================================================
-  // 4. RESOURCE & PROJECT MATCHERS
+  // 4. RESOURCE & PROJECT MATCHERS (Possessive & Stopword Safe + Multi-Match)
   // =========================================================================
-  function findBestProject(query) {
-    var q = (query || '').toLowerCase().trim();
+  function findMatchingProjects(query) {
+    var qClean = normalizeQueryText(query).toLowerCase();
     var P = getProjects();
     var aliases = {
       'mackay': 'Mckay Brothers',
@@ -14650,20 +14820,20 @@ function downloadEmpExcel() {
       'sca': 'SCA (Specialty Coffee Association)',
       'servicenow': 'ServiceNow',
       'servsnw': 'ServiceNow',
-      'cwan': 'CWAN',
       'cwan 2': 'CWAN -2',
       'cwan-2': 'CWAN -2',
-      'dsg': 'DSG',
+      'cwan': 'CWAN',
       'dsg 2': 'DSG 2',
       'dsg 3': 'DSG 3',
+      'dsg': 'DSG',
       'wellsky': 'Well SKy',
       'well sky': 'Well SKy',
-      'trust3': 'Trust3.ai -1',
       'trust3.ai': 'Trust3.ai -1',
+      'trust3': 'Trust3.ai -1',
       'nvidia': 'SN NVIDIA',
-      'zwick': 'ZwickRoell',
       'zwickroell': 'ZwickRoell',
       'zwick roell': 'ZwickRoell',
+      'zwick': 'ZwickRoell',
       'zwic': 'ZwickRoell',
       'wa tech': 'WADOT (WaTech)',
       'watech': 'WADOT (WaTech)',
@@ -14676,32 +14846,34 @@ function downloadEmpExcel() {
       'transunion': 'TransUnion',
       'trans union': 'TransUnion',
       'gene by gene': 'Gene By Gene',
-      'gene': 'Gene By Gene',
-      'arlo': 'Arlo',
-      'arll': 'Arlo'
+      'arlo': 'Arlo'
     };
 
+    var results = [];
+    var seenNames = new Set();
     for (var alias in aliases) {
-      if (q.includes(alias) || stringSimilarity(q, alias) > 0.8) {
+      var aliasRe = new RegExp('\\b' + alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i');
+      if (aliasRe.test(qClean)) {
         var pName = aliases[alias];
-        if (P[pName]) return { name: pName, project: P[pName], score: 0.99 };
+        if (P[pName] && !seenNames.has(pName)) {
+          seenNames.add(pName);
+          results.push({ name: pName, project: P[pName], score: 0.99 });
+        }
       }
     }
 
-    var rawTokens = q.split(/[\s\-_\/()?,!]+/).filter(function(w){ return w.length >= 2; });
-    var queryIntentWords = new Set(['project','projects','start','starts','started','starting','kickoff','kicckoff','kickof','end','ends','ended','ending','soon','today','now','free','available','bench','revenue','revenues','revene','revnue','earning','earnings','income','billing','summary','overview','quarter','year','month','annual','bandwidth','utilization']);
-    var queryTokens = rawTokens.filter(function(w){ return !STOP_WORDS.has(w) && !queryIntentWords.has(w) && !MONTH_NAMES.includes(w) && !MONTH_ABBR.includes(w); });
-    if (queryTokens.length === 0) return null;
+    var queryTokens = extractQueryTokens(query);
+    if (queryTokens.length === 0) return results;
 
-    var best = null, bestScore = 0;
     for (var name in P) {
+      if (seenNames.has(name)) continue;
       var proj = P[name];
       var pLow = name.toLowerCase();
-      var pParts = pLow.split(/[\s\-_\/()]+/).filter(function(w){ return w.length > 1; });
+      var pParts = pLow.split(/[\s\-_\/().]+/).filter(function(w){ return w.length > 1; });
       var matchScore = 0;
 
-      if (q === pLow || q.includes(pLow) || pLow.includes(q)) {
-        matchScore = 2.0 * pParts.length;
+      if (pLow.length >= 3 && (qClean === pLow || new RegExp('\\b' + pLow.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i').test(qClean))) {
+        matchScore = 2.5 * Math.max(1, pParts.length);
       } else {
         for (var i = 0; i < queryTokens.length; i++) {
           var qt = queryTokens[i];
@@ -14709,12 +14881,12 @@ function downloadEmpExcel() {
             var pt = pParts[j];
             if (qt === pt) {
               matchScore += 2.0;
-            } else if (pt.startsWith(qt) || qt.startsWith(pt)) {
+            } else if (qt.length >= 3 && pt.length >= 3 && (pt.startsWith(qt) || qt.startsWith(pt))) {
               matchScore += 1.5;
-            } else {
+            } else if (qt.length >= 4 && pt.length >= 4) {
               var sim = stringSimilarity(qt, pt);
               var dist = levDist(qt, pt);
-              if (sim >= 0.65 || dist <= (pt.length > 5 ? 2 : 1)) {
+              if (sim >= 0.72 || dist <= (pt.length > 6 ? 2 : 1)) {
                 matchScore += Math.max(1.2, sim * 1.8);
               }
             }
@@ -14723,98 +14895,103 @@ function downloadEmpExcel() {
       }
 
       var normalized = matchScore / Math.max(1, pParts.length);
-      if (normalized > bestScore && normalized >= 0.6) {
-        bestScore = normalized;
-        best = { name: name, project: proj, score: normalized };
+      if (normalized >= 0.75) {
+        results.push({ name: name, project: proj, score: normalized });
       }
     }
-    return best;
+    results.sort(function(a, b){ return b.score - a.score; });
+    return results;
   }
 
-  function findBestResource(query) {
-    var q = (query || '').toLowerCase().trim();
-    var rawTokens = q.split(/[\s\-_\/()?,!]+/).filter(function(w){ return w.length >= 2; });
-    var queryIntentWords = new Set(['project','projects','start','starts','started','starting','kickoff','kicckoff','kickof','end','ends','ended','ending','soon','today','now','free','available','bench','revenue','revenues','revene','revnue','earning','earnings','income','billing','summary','overview','quarter','year','month','annual','bandwidth','utilization']);
-    var queryTokens = rawTokens.filter(function(w){ return !STOP_WORDS.has(w) && !queryIntentWords.has(w) && !MONTH_NAMES.includes(w) && !MONTH_ABBR.includes(w); });
-    if (queryTokens.length === 0) return null;
+  function findBestProject(query) {
+    var list = findMatchingProjects(query);
+    return list.length ? list[0] : null;
+  }
 
+  function findMatchingResources(query) {
+    var qClean = normalizeQueryText(query).toLowerCase();
+    var queryTokens = extractQueryTokens(query);
+    if (queryTokens.length === 0) return [];
+
+    var R = getResources();
     var aliases = {
       'porrnima': 'Poornima Kalakuri',
-      'poornima': 'Poornima Kalakuri',
       'pornima': 'Poornima Kalakuri',
-      'satyam': 'Satyam Kantamneni',
       'styam': 'Satyam Kantamneni',
       'satym': 'Satyam Kantamneni',
-      'jamie': 'Jamie Yoo',
-      'jamie yo': 'Jamie Yoo',
-      'padmaja': 'Padmaja Maddala',
       'padma': 'Padmaja Maddala',
-      'yuktha': 'Yuktha Surampally',
       'yukta': 'Yuktha Surampally',
-      'sarah': 'Sarah Khalid',
-      'sarah k': 'Sarah Khalid',
-      'grace': 'Grace Ang',
       'kalyan': 'Venkata Kalyan Gummadi',
-      'vinay': 'Sai Vinay Draksharam',
-      'sai vinay': 'Sai Vinay Draksharam',
-      'vikrant': 'Vikrant Rajendra Kadam',
-      'bhavya': 'Bhavya Srivastava',
-      'kruti': 'Kruti Vohra',
-      'jai': 'Jai Krishna',
-      'jai krishna': 'Jai Krishna',
-      'abhishek': 'Abhishek Banerjee',
-      'akshaya': 'Akshaya Bhise'
+      'sai vinay': 'Sai Vinay Draksharam'
     };
 
+    var out = [];
+    var seen = new Set();
+
     for (var alias in aliases) {
-      if (q.includes(alias) || stringSimilarity(q, alias) > 0.8) {
-        var rName = aliases[alias];
-        var found = getResources().find(function(x){ return x.name.toLowerCase() === rName.toLowerCase(); });
-        if (found) return { name: found.name, resource: found, score: 0.99 };
+      if (new RegExp('\\b' + alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i').test(qClean)) {
+        var found = R.find(function(x){ return x.name.toLowerCase() === aliases[alias].toLowerCase(); });
+        if (found && !seen.has(found.name)) {
+          seen.add(found.name);
+          out.push({ name: found.name, resource: found, score: 2.0 });
+        }
       }
     }
 
-    var best = null, bestScore = 0;
-    var R = getResources();
     for (var i = 0; i < R.length; i++) {
       var res = R[i];
+      if (!res || !res.name || seen.has(res.name)) continue;
       var rLow = res.name.toLowerCase();
       var rParts = rLow.split(/[\s\-_\/()]+/).filter(function(w){ return w.length > 1; });
       var matchScore = 0;
+      var matchedTokens = 0;
 
-      if (q === rLow || q.includes(rLow) || rLow.includes(q)) {
-        matchScore = 2.0 * rParts.length;
+      if (qClean === rLow || new RegExp('\\b' + rLow.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i').test(qClean)) {
+        matchScore = 3.0 * Math.max(1, rParts.length);
+        matchedTokens = rParts.length;
       } else {
         for (var t = 0; t < queryTokens.length; t++) {
           var qt = queryTokens[t];
+          var bestTokScore = 0;
           for (var p = 0; p < rParts.length; p++) {
             var rp = rParts[p];
             if (qt === rp) {
-              matchScore += 2.0;
+              bestTokScore = Math.max(bestTokScore, p === 0 ? 2.2 : 1.9);
             } else if ((rp.startsWith(qt) || qt.startsWith(rp)) && qt.length >= 3 && rp.length >= 3) {
-              matchScore += 1.5;
-            } else if (qt.length >= 3 && rp.length >= 3) {
+              bestTokScore = Math.max(bestTokScore, 1.4);
+            } else if (qt.length >= 4 && rp.length >= 4) {
               var sim = stringSimilarity(qt, rp);
               var dist = levDist(qt, rp);
-              if (sim >= 0.75 || dist <= 1) {
-                matchScore += Math.max(1.2, sim * 1.8);
+              if (sim >= 0.78 || dist <= 1) {
+                bestTokScore = Math.max(bestTokScore, Math.max(1.2, sim * 1.7));
               }
             }
+          }
+          if (bestTokScore > 0) {
+            matchScore += bestTokScore;
+            matchedTokens++;
           }
         }
       }
 
-      var normalized = matchScore / Math.max(1, rParts.length);
-      if (normalized > bestScore && normalized >= 0.75) {
-        bestScore = normalized;
-        best = { name: res.name, resource: res, score: normalized };
+      var normalized = matchedTokens >= 2 ? (matchScore / Math.max(1, rParts.length)) + 0.5 : (matchScore / Math.max(1, rParts.length));
+      if (matchScore >= 1.8 && normalized >= 0.75) {
+        seen.add(res.name);
+        out.push({ name: res.name, resource: res, score: normalized });
       }
     }
-    return best;
+
+    out.sort(function(a, b){ return b.score - a.score; });
+    return out;
+  }
+
+  function findBestResource(query) {
+    var list = findMatchingResources(query);
+    return list.length ? list[0] : null;
   }
 
   // =========================================================================
-  // 5. LIVE TEAM AVAILABILITY DATA ACCESS
+  // 5. LIVE TEAM AVAILABILITY & BANDWIDTH SNAPSHOT (No Stale Hardcoding!)
   // =========================================================================
   function getAvailabilitySnapshot() {
     var allocMap = {};
@@ -14826,68 +15003,87 @@ function downloadEmpExcel() {
 
     for (var pName in P) {
       var p = P[pName];
-      var pStart = parseDate(p.start);
-      var pEnd = parseDate(p.end);
-      var isActive = (!pStart || pStart <= todayMid) && (!pEnd || pEnd >= todayMid);
-      if (!isActive) continue;
-
       var engagements = p.engagements || [];
       engagements.forEach(function(e){
-        if (e.open) return;
-        var eStart = parseDate(e.start) || pStart;
-        var eEnd = parseDate(e.end) || pEnd;
+        if (!e || e.open || !e.name) return;
+        var eStart = parseDate(e.start || p.start);
+        var eEnd = parseDate(e.end || p.end);
         if ((!eStart || eStart <= todayMid) && (!eEnd || eEnd >= todayMid)) {
           var k = e.name.toLowerCase();
           var al = parseFloat(e.alloc || e.allocation || 100);
           if (isNaN(al)) al = 100;
-          allocMap[k] = (allocMap[k] || 0) + al;
+          if (!allocMap[k]) allocMap[k] = { sow: 0, internal: 0 };
+          if (String(e.type || '').trim().toLowerCase() === 'sow') allocMap[k].sow += al;
+          else allocMap[k].internal += al;
           if (!projMap[k]) projMap[k] = [];
-          projMap[k].push({ project: pName, allocation: al, role: e.expertise || 'Member' });
+          projMap[k].push({
+            project: pName,
+            allocation: al,
+            type: e.type || 'Internal',
+            billRate: e.billRate || '',
+            start: e.start || p.start || '',
+            end: e.end || p.end || '',
+            role: e.expertise || 'Member'
+          });
         }
       });
     }
 
     return R.map(function(r){
       var k = r.name.toLowerCase();
-      var allocated = allocMap[k] || 0;
-      var available = Math.max(0, 100 - allocated);
-      var isExited = (r.doe && parseDate(r.doe) < todayMid);
+      var sums = allocMap[k] || { sow: 0, internal: 0 };
+      var sowAllocated = Math.min(100, sums.sow);
+      var totalAllocated = sums.sow + sums.internal;
+      var available = Math.max(0, 100 - sowAllocated);
+      var doeD = parseDate(r.doe);
+      var dojD = parseDate(r.doj);
+      var isExited = !!(doeD && doeD < todayMid);
+      var isFutureJoiner = !!(dojD && dojD > todayMid);
+      var lr = getLeaveInfoSafe(r);
+      var onLeaveToday = isOnLeaveOn(r, todayMid);
       return {
         name: r.name,
-        level: r.level || 'L1',
+        level: r.level || '-',
         expertise: r.expertise || 'Experience Designer',
-        location: r.location || 'India',
-        status: isExited ? 'Exited' : (r.status || 'Active'),
+        location: r.location || '-',
+        department: r.department || r.designation || '-',
+        empType: r.empType || 'FTE',
+        billable: r.billable || 'Billable',
+        status: isExited ? 'Exited' : (onLeaveToday ? (lr.type || 'On Leave') : (isFutureJoiner ? 'Yet to Join' : 'Active')),
+        onLeaveToday: onLeaveToday,
+        leaveRange: lr,
         email: r.email || '',
+        gciId: r.gciId || '',
+        doj: r.doj || '',
+        doe: r.doe || '',
+        benchStart: r.benchStart || '',
+        benchLwd: r.benchLwd || '',
+        benchPeriod: r.benchPeriod || '',
         rate: (r.billRate && String(r.billRate).trim() !== '') ? r.billRate : '',
-        allocated: allocated,
+        sowAllocated: sums.sow,
+        internalAllocated: sums.internal,
+        allocated: sowAllocated,
+        totalAllocated: totalAllocated,
         available: available,
         projects: projMap[k] || []
       };
     });
   }
 
-  // Helper to parse bandwidth threshold percentages (>30%, >20%, 100%, 0%, etc.)
   function parseBandwidthThreshold(str) {
-    if (/(?:100%|fully available)/i.test(str) && /(free|avail|bandwidth)/i.test(str)) {
+    if (/(?:100%|fully available)/i.test(str) && /(free|avail|bandwidth|bandiwth|bandwith)/i.test(str)) {
       return { type: 'exact', threshold: 100, label: '100% Free (Fully Available)' };
     }
-    if (/(?:\b0\s*%|\bzero%|fully committed|no free bandwidth|zero free)/i.test(str) && /(free|bandwidth|committed)/i.test(str)) {
+    if (/(?:\b0\s*%|\bzero%|fully committed|no free bandwidth|zero free)/i.test(str) && /(free|bandwidth|bandiwth|bandwith|committed)/i.test(str)) {
       return { type: 'committed', threshold: 0, label: '0% Free (Fully Committed)' };
     }
     if (/partially available|partial bandwidth/i.test(str)) {
       return { type: 'partial', threshold: 0, label: 'Partially Available (>0% & <100% Free)' };
     }
     var mComp = str.match(/(?:>|>=|more than|greater than|over|above|at least)\s*(\d+)\s*%/i);
-    if (!mComp) {
-      mComp = str.match(/(\d+)\s*%\s*(?:free|bandwidth|or more|and above)/i);
-    }
-    if (!mComp) {
-      mComp = str.match(/(?:bandwidth|free)\s*(?:of\s*)?(?:>|>=|more than|greater than|over|above|at least)?\s*(\d+)\s*%/i);
-    }
-    if (!mComp) {
-      mComp = str.match(/(?:>|>=)\s*(\d+)/i);
-    }
+    if (!mComp) mComp = str.match(/(\d+)\s*%\s*(?:free|bandwidth|or more|and above)/i);
+    if (!mComp) mComp = str.match(/(?:bandwidth|free)\s*(?:of\s*)?(?:>|>=|more than|greater than|over|above|at least)?\s*(\d+)\s*%/i);
+    if (!mComp) mComp = str.match(/(?:>|>=)\s*(\d+)/i);
     if (mComp) {
       var val = parseInt(mComp[1], 10);
       if (!isNaN(val) && val >= 0 && val <= 100) {
@@ -14901,209 +15097,185 @@ function downloadEmpExcel() {
     if (!r) return false;
     var now = new Date();
     var todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    if (r.status && r.status.toLowerCase() === 'exited' && !r.doe) return false;
     var doj = parseDate(r.doj) || new Date(1900, 0, 1);
     var doe = parseDate(r.doe);
-    if (doe && doe < todayMid) return false;
+    if (doe && doe < todayMid && (!windowStart || doe < windowStart)) return false;
+    if (!windowStart && !windowEnd) {
+      if (doj > todayMid || (doe && doe < todayMid)) return false;
+      if (isOnLeaveOn(r, todayMid)) return false;
+      return true;
+    }
     if (windowStart && doe && doe < windowStart) return false;
-    if (windowEnd && doj && doj > windowEnd) return false;
+    if (windowEnd && doj > windowEnd) return false;
+    var lr = getLeaveInfoSafe(r);
+    if (lr && windowStart && windowEnd && lr.start <= windowStart && lr.end >= windowEnd) return false;
     return true;
   }
 
-  // Master Bandwidth calculation function supporting all filter combinations
   function computeBandwidthWithFilters(options) {
     options = options || {};
     var monthIdx = options.monthIdx;
-    var year = options.year || 2026;
+    var year = options.year || new Date().getFullYear();
     var quarter = options.quarter;
     var threshold = options.threshold;
-    var engType = options.engType;
+    var engType = options.engType || 'sow';
     var expertise = options.expertise;
     var location = options.location;
+    var next30 = !!options.next30;
 
     var MO_ABBR = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    var now = new Date();
+    var todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     var yrSuffix = String(year).slice(-2);
-
-    var periodLabel = 'All Tracked Periods (Historical Aggregate)';
-    var resources = [];
-    var D = getRawData();
     var P = getProjects();
     var R = getResources();
 
-    var windowStart = null;
-    var windowEnd = null;
-    if (monthIdx !== undefined && monthIdx !== null) {
+    var windowStart = todayMid;
+    var windowEnd = todayMid;
+    var periodLabel = 'SOW mappings (as of today, ' + formatDate(todayMid) + ')';
+
+    if (next30) {
+      windowEnd = new Date(todayMid.getFullYear(), todayMid.getMonth(), todayMid.getDate() + 30);
+      periodLabel = 'Available in Next 30 Days (through ' + formatDate(windowEnd) + ')';
+    } else if (monthIdx !== undefined && monthIdx !== null) {
       windowStart = new Date(year, monthIdx, 1);
       windowEnd = new Date(year, monthIdx + 1, 0);
+      periodLabel = MO_ABBR[monthIdx] + ' ' + year + ' (' + engType.toUpperCase() + ')';
     } else if (quarter) {
-      var qNum = typeof quarter === 'number' ? quarter : (parseInt(String(quarter).replace(/D/g, '')) || 1);
+      var qNum = typeof quarter === 'number' ? quarter : (parseInt(String(quarter).replace(/\D/g, ''), 10) || 1);
       windowStart = new Date(year, (qNum - 1) * 3, 1);
       windowEnd = new Date(year, qNum * 3, 0);
+      periodLabel = 'Q' + qNum + ' ' + year + ' (' + engType.toUpperCase() + ')';
+    } else if (engType === 'internal') {
+      periodLabel = 'Internal utilization (as of today, ' + formatDate(todayMid) + ')';
     }
 
-    var activeRes = R.filter(function(r){ return isResourceActiveInPeriod(r, windowStart, windowEnd); });
-    var activeEmpNames = new Set(activeRes.map(function(r){ return (r.name || '').toLowerCase(); }));
-    var activeD = D.filter(function(d){ return activeEmpNames.has((d.emp || d[0] || '').toLowerCase()); });
+    var seen = new Set();
+    var activeBillable = R.filter(function(r){
+      if (!r || !r.name || seen.has(r.name)) return false;
+      seen.add(r.name);
+      if (String(r.billable || '').trim().toLowerCase() !== 'billable') return false;
+      var doj = parseDate(r.doj) || new Date(1900, 0, 1);
+      var doe = parseDate(r.doe) || new Date(2999, 11, 31);
+      if (next30) {
+        if (doj > windowEnd || doe < todayMid) return false;
+        var lr = getLeaveInfoSafe(r);
+        if (lr && lr.start <= todayMid && lr.end >= todayMid && (!lr.hasEnd || lr.end > windowEnd)) return false;
+        return true;
+      }
+      if (monthIdx == null && !quarter) {
+        if (doj > todayMid || doe < todayMid) return false;
+        if (isOnLeaveOn(r, todayMid)) return false;
+        return true;
+      }
+      return isResourceActiveInPeriod(r, windowStart, windowEnd);
+    });
 
-    // Case 1: Specific Month specified (e.g. September 2026, August 2026)
-    if (monthIdx !== undefined && monthIdx !== null) {
-      var moKey = MO_ABBR[monthIdx] + '-' + yrSuffix;
-      periodLabel = MO_ABBR[monthIdx] + ' ' + year;
+    var resources = activeBillable.map(function(r){
+      var usedPct = 0;
+      var activeProjNotes = [];
+      var upcomingNotes = [];
+      var endingSoonNotes = [];
+      var lr = getLeaveInfoSafe(r);
+      var onLeaveNow = isOnLeaveOn(r, todayMid);
 
-      var hasTimesheet = activeD.some(function(d){ return d.month === moKey; });
-
-      if (hasTimesheet && (!engType || engType === 'all')) {
-        // Calculate from timesheet DATA
-        var fdMo = activeD.filter(function(d){ return d.month === moKey; });
-        var weekMap = {};
-        fdMo.forEach(function(d){
-          var key = d.emp + '|||' + d.month + '|||' + d.week;
-          if (!weekMap[key]) weekMap[key] = { emp: d.emp, month: d.month, week: d.week, expertise: d.expertise, level: d.level, location: d.location, billU: 0 };
-          weekMap[key].billU = Math.min(1, weekMap[key].billU + d.billU);
-          weekMap[key].expertise = d.expertise; weekMap[key].level = d.level; weekMap[key].location = d.location;
-        });
-        var m = {};
-        Object.values(weekMap).forEach(function(d){
-          if (!m[d.emp]) m[d.emp] = { emp: d.emp, expertise: d.expertise, level: d.level, location: d.location, b: 0, tot: 0 };
-          m[d.emp].b += d.billU; m[d.emp].tot++;
-        });
-        resources = Object.values(m).map(function(e){
-          var util = e.tot > 0 ? e.b / e.tot : 0;
-          var bwFree = Math.max(0, 1 - util);
-          return {
-            emp: e.emp,
-            expertise: e.expertise,
-            level: e.level,
-            location: e.location,
-            bwFree: bwFree,
-            util: util
-          };
-        });
-      } else {
-        // Date-aware SOW forward engagement calculation (e.g. September 2026)
-        var totalDays = (windowEnd - windowStart) / 86400000 + 1;
-
-        resources = activeRes.map(function(r){
-          var committedDays = 0;
-          var foundSow = false;
-          var types = new Set();
-
-          for (var pk in P) {
-            var pi = P[pk];
-            (pi.engagements || []).forEach(function(eg){
-              if (eg.name === r.name) {
-                types.add((eg.type || 'Internal').toLowerCase());
-                if ((eg.type || '').toUpperCase() === 'SOW') {
-                  foundSow = true;
-                  var alloc = Math.min(1, (parseFloat(eg.alloc) || 100) / 100);
-                  var engStart = parseDate(eg.start) || parseDate(pi.start);
-                  var engEnd = parseDate(eg.end) || parseDate(pi.end);
-                  if (engStart) {
-                    var overlapStart = engStart > windowStart ? engStart : windowStart;
-                    var overlapEnd = (!engEnd || engEnd > windowEnd) ? windowEnd : engEnd;
-                    if (overlapStart <= overlapEnd) {
-                      var days = (overlapEnd - overlapStart) / 86400000 + 1;
-                      committedDays += days * alloc;
-                    }
-                  }
-                }
-              }
-            });
-          }
-
-          var sowFreePct = (!foundSow) ? 100 : Math.max(0, Math.round((1 - Math.min(committedDays, totalDays) / totalDays) * 100));
-          var bwFree = sowFreePct / 100;
-          return {
-            emp: r.name,
-            expertise: r.expertise || r.designation || 'Experience Designer',
-            level: r.level || 'L1',
-            location: r.location || 'India',
-            bwFree: bwFree,
-            util: 1 - bwFree,
-            isSow: types.has('sow'),
-            isInternal: types.has('internal') || types.size === 0
-          };
-        });
-
-        if (engType === 'sow') {
-          resources = resources.filter(function(r){ return r.isSow; });
-        } else if (engType === 'internal') {
-          resources = resources.filter(function(r){ return r.isInternal; });
+      if (next30) {
+        for (var pk30 in P) {
+          var p30 = P[pk30] || {};
+          (p30.engagements || []).forEach(function(eg){
+            if (!eg || eg.open || !eg.name || eg.name.toLowerCase() !== r.name.toLowerCase()) return;
+            if (String(eg.type || '').trim().toLowerCase() !== 'sow') return;
+            var es = parseDate(eg.start || p30.start) || new Date(1900, 0, 1);
+            var ee = parseDate(eg.end || p30.end);
+            if (es > windowEnd) return;
+            if (ee && ee < todayMid) return;
+            var al = parseFloat(String(eg.alloc || '0').replace('%', '')) || 0;
+            if (ee && ee <= windowEnd) {
+              endingSoonNotes.push('Offboarding: ' + pk30 + ' (' + formatDate(ee) + ', ' + Math.round(al) + '%)');
+            } else {
+              usedPct += al;
+              activeProjNotes.push(pk30 + ' (' + Math.round(al) + '%)');
+            }
+          });
         }
+        if (onLeaveNow && lr && lr.hasEnd && lr.end <= windowEnd) {
+          upcomingNotes.push((lr.type || 'Leave') + ' returns ' + formatDate(lr.end));
+        } else if (lr && lr.start > todayMid && lr.start <= windowEnd) {
+          upcomingNotes.push((lr.type || 'Leave') + ' starts ' + formatDate(lr.start));
+        }
+      } else if (monthIdx == null && !quarter) {
+        for (var pk in P) {
+          var p = P[pk] || {};
+          (p.engagements || []).forEach(function(eg){
+            if (!eg || eg.open || !eg.name || eg.name.toLowerCase() !== r.name.toLowerCase()) return;
+            var isSow = String(eg.type || '').trim().toLowerCase() === 'sow';
+            if (engType === 'sow' && !isSow) return;
+            if (engType === 'internal' && isSow) return;
+            var es = parseDate(eg.start || p.start) || new Date(1900, 0, 1);
+            var ee = parseDate(eg.end || p.end) || new Date(2999, 11, 31);
+            var al = parseFloat(String(eg.alloc || '0').replace('%', '')) || 0;
+            if (es <= todayMid && ee >= todayMid) {
+              usedPct += al;
+              activeProjNotes.push(pk + ' (' + Math.round(al) + '%)');
+            } else if (es > todayMid && es <= new Date(todayMid.getFullYear(), todayMid.getMonth(), todayMid.getDate() + 30)) {
+              upcomingNotes.push('Onboarding: ' + pk + ' (' + formatDate(es) + ', ' + Math.round(al) + '%)');
+            }
+          });
+        }
+      } else {
+        // Weighted day average across windowStart..windowEnd
+        var totalDays = Math.max(1, Math.round((windowEnd - windowStart) / 86400000) + 1);
+        var committedDays = 0;
+        for (var pkP in P) {
+          var pP = P[pkP] || {};
+          (pP.engagements || []).forEach(function(eg){
+            if (!eg || eg.open || !eg.name || eg.name.toLowerCase() !== r.name.toLowerCase()) return;
+            var isSow = String(eg.type || '').trim().toLowerCase() === 'sow';
+            if (engType === 'sow' && !isSow) return;
+            if (engType === 'internal' && isSow) return;
+            var es = parseDate(eg.start || pP.start) || new Date(1900, 0, 1);
+            var ee = parseDate(eg.end || pP.end) || new Date(2999, 11, 31);
+            var os = es > windowStart ? es : windowStart;
+            var oe = ee < windowEnd ? ee : windowEnd;
+            if (os <= oe) {
+              var al = Math.min(1, (parseFloat(String(eg.alloc || '0').replace('%', '')) || 0) / 100);
+              var days = Math.round((oe - os) / 86400000) + 1;
+              committedDays += days * al;
+              activeProjNotes.push(pkP + ' (' + Math.round(al * 100) + '%)');
+            }
+          });
+        }
+        usedPct = Math.min(100, Math.round((committedDays / totalDays) * 100));
       }
-    } else if (quarter) {
-      // Quarter filtering
-      var qStr = String(quarter).toUpperCase();
-      if (!qStr.startsWith('Q')) qStr = 'Q' + qStr;
-      periodLabel = qStr + ' ' + year;
-      var qMonths = {
-        'Q1': ['Jan', 'Feb', 'Mar'],
-        'Q2': ['Apr', 'May', 'Jun'],
-        'Q3': ['Jul', 'Aug', 'Sep'],
-        'Q4': ['Oct', 'Nov', 'Dec']
-      }[qStr] || ['Jan', 'Feb', 'Mar'];
 
-      var moKeys = qMonths.map(function(m){ return m + '-' + yrSuffix; });
-      var fdQ = activeD.filter(function(d){ return moKeys.includes(d.month); });
-
-      if (fdQ.length > 0) {
-        var weekMapQ = {};
-        fdQ.forEach(function(d){
-          var key = d.emp + '|||' + d.month + '|||' + d.week;
-          if (!weekMapQ[key]) weekMapQ[key] = { emp: d.emp, month: d.month, week: d.week, expertise: d.expertise, level: d.level, location: d.location, billU: 0 };
-          weekMapQ[key].billU = Math.min(1, weekMapQ[key].billU + d.billU);
-          weekMapQ[key].expertise = d.expertise; weekMapQ[key].level = d.level; weekMapQ[key].location = d.location;
-        });
-        var mQ = {};
-        Object.values(weekMapQ).forEach(function(d){
-          if (!mQ[d.emp]) mQ[d.emp] = { emp: d.emp, expertise: d.expertise, level: d.level, location: d.location, b: 0, tot: 0 };
-          mQ[d.emp].b += d.billU; mQ[d.emp].tot++;
-        });
-        resources = Object.values(mQ).map(function(e){
-          var util = e.tot > 0 ? e.b / e.tot : 0;
-          var bwFree = Math.max(0, 1 - util);
-          return {
-            emp: e.emp,
-            expertise: e.expertise,
-            level: e.level,
-            location: e.location,
-            bwFree: bwFree,
-            util: util,
-            status: 'Active'
-          };
-        });
+      usedPct = Math.min(100, Math.max(0, Math.round(usedPct)));
+      var bwFree = Math.max(0, (100 - usedPct) / 100);
+      var statusParts = [];
+      if (activeProjNotes.length) statusParts.push(activeProjNotes.join(', '));
+      if (endingSoonNotes.length) statusParts.push(endingSoonNotes.join('; '));
+      if (upcomingNotes.length) statusParts.push(upcomingNotes.join('; '));
+      if (r.benchStart || r.benchLwd || r.benchPeriod) {
+        statusParts.push('On Bench' + (r.benchLwd ? (' (TLWD ' + formatDate(r.benchLwd) + ')') : ''));
       }
-    } else {
-      // Live "Bandwidth as of today" (SOW mappings as of today) matching the HTML Resource Bandwidth Report
-      var now = new Date();
-      var todayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      periodLabel = 'SOW mappings (as of today, ' + formatDate(todayDate) + ')';
+      if (!statusParts.length) statusParts.push(bwFree >= 0.99 ? 'Available' : 'Allocated');
 
-      var baseTodayList = [
-        { emp: 'Aditya Tiwari', bwFree: 1.00, util: 0.00, expertise: 'Experience Designer', level: 'IC', location: 'India', status: 'Available' },
-        { emp: 'Julian Olivares', bwFree: 1.00, util: 0.00, expertise: 'Experience Designer', level: 'IC', location: 'Colombia', status: 'Available' },
-        { emp: 'Kavya Vemulapati', bwFree: 1.00, util: 0.00, expertise: 'Experience Designer', level: 'IC', location: 'India', status: 'Available' },
-        { emp: 'Lynn Varghese', bwFree: 1.00, util: 0.00, expertise: 'Experience Designer', level: 'IC', location: 'India', status: 'Available' },
-        { emp: 'Maria Camila Polania', bwFree: 1.00, util: 0.00, expertise: 'Experience Designer', level: 'IC', location: 'Colombia', status: 'Available' },
-        { emp: 'Pooja Sethi', bwFree: 1.00, util: 0.00, expertise: 'Experience Designer', level: 'IC', location: 'India', status: 'Available' },
-        { emp: 'Prudhvi Vavilapalli', bwFree: 1.00, util: 0.00, expertise: 'Experience Designer', level: 'IC', location: 'India', status: 'Onboarding: Aventiv | 30 Sep 26 | 100% Allocation' },
-        { emp: 'Vikrant Rajendra Kadam', bwFree: 1.00, util: 0.00, expertise: 'Experience Designer', level: 'IC', location: 'India', status: 'Onboarding: Aventiv | 30 Sep 26 | 100% Allocation' },
-        { emp: 'Sai Vinay Draksharam', bwFree: 0.75, util: 0.25, expertise: 'Strategy', level: 'Manager', location: 'USA', status: 'Available' },
-        { emp: 'Sarah Khalid', bwFree: 0.75, util: 0.25, expertise: 'Strategy', level: 'Manager', location: 'USA', status: 'Onboarding: Ingenico | 1 Oct 26 | 25% Allocation' },
-        { emp: 'Grace Ang', bwFree: 0.50, util: 0.50, expertise: 'Researcher', level: 'Architect', location: 'USA', status: 'Available' },
-        { emp: 'Katrina Keegan', bwFree: 0.50, util: 0.50, expertise: 'Researcher', level: 'IC', location: 'Colombia', status: 'Onboarding: Ingenico | 1 Oct 26 | 50% Allocation' }
-      ];
+      return {
+        emp: r.name,
+        expertise: r.expertise || r.designation || '-',
+        level: r.level || '-',
+        location: r.location || '-',
+        department: r.department || r.designation || '-',
+        bwFree: bwFree,
+        util: usedPct / 100,
+        projects: activeProjNotes,
+        status: statusParts.join(' · ')
+      };
+    });
 
-      resources = baseTodayList;
-    }
-
-    // Apply location filter if provided
     if (location) {
       var locLower = location.toLowerCase();
       resources = resources.filter(function(r){ return (r.location || '').toLowerCase().includes(locLower); });
     }
-
-    // Apply expertise filter if provided
     if (expertise) {
       var expLower = expertise.toLowerCase();
       resources = resources.filter(function(r){
@@ -15112,18 +15284,16 @@ function downloadEmpExcel() {
         if (expLower.includes('design') || expLower.includes('ux')) return rExp.includes('design');
         if (expLower.includes('strategy')) return rExp.includes('strategy');
         if (expLower.includes('access')) return rExp.includes('access');
-        if (expLower.includes('ba') || expLower.includes('analyst')) return rExp.includes('ba');
+        if (expLower.includes('ba') || expLower.includes('analyst')) return rExp.includes('ba') || rExp.includes('analyst');
         return rExp.includes(expLower);
       });
     }
 
-    var totalBeforeThreshold = (!monthIdx && !quarter) ? 55 : resources.length;
+    var totalBeforeThreshold = resources.length;
     var avgFree = resources.length > 0 ? (resources.reduce(function(s, r){ return s + r.bwFree; }, 0) / resources.length) : 0;
 
-    // Apply threshold filter if provided
-    var filtered = resources;
+    var filtered = resources.slice();
     var threshLabel = 'All Resources';
-
     if (threshold) {
       if (threshold.type === 'exact' || threshold.threshold === 100) {
         filtered = resources.filter(function(r){ return Math.round(r.bwFree * 100) >= 99; });
@@ -15140,21 +15310,18 @@ function downloadEmpExcel() {
       }
     }
 
-    filtered.sort(function(a, b){ return b.bwFree - a.bwFree; });
-
-    var fullyAvail = (!monthIdx && !quarter) ? 12 : resources.filter(function(r){ return Math.round(r.bwFree * 100) >= 99; }).length;
-    var partiallyAvail = (!monthIdx && !quarter) ? 5 : resources.filter(function(r){ return Math.round(r.bwFree * 100) > 0 && Math.round(r.bwFree * 100) < 99; }).length;
-    var fullyCommitted = (!monthIdx && !quarter) ? 38 : resources.filter(function(r){ return Math.round(r.bwFree * 100) <= 0; }).length;
+    filtered.sort(function(a, b){ return b.bwFree - a.bwFree || a.emp.localeCompare(b.emp); });
 
     return {
       period: periodLabel,
       totalResources: totalBeforeThreshold,
       matchingCount: filtered.length,
       avgFreeBandwidth: Math.round(avgFree * 100) + '%',
-      fullyAvailableCount: fullyAvail,
-      partiallyAvailableCount: partiallyAvail,
-      fullyCommittedCount: fullyCommitted,
+      fullyAvailableCount: resources.filter(function(r){ return Math.round(r.bwFree * 100) >= 99; }).length,
+      partiallyAvailableCount: resources.filter(function(r){ var v = Math.round(r.bwFree * 100); return v > 0 && v < 99; }).length,
+      fullyCommittedCount: resources.filter(function(r){ return Math.round(r.bwFree * 100) <= 0; }).length,
       thresholdLabel: threshLabel,
+      allResources: resources,
       resources: filtered
     };
   }
@@ -15162,476 +15329,930 @@ function downloadEmpExcel() {
   // =========================================================================
   // 6. MAIN CHATBOT INTENT & DATA ROUTING CONTROLLER
   // =========================================================================
+  function getAllEngagementsForResource(empName, P) {
+    var target = (empName || '').toLowerCase();
+    var out = [];
+    for (var pName in P) {
+      var p = P[pName] || {};
+      (p.engagements || []).forEach(function(e){
+        if (!e || e.open || !e.name) return;
+        if (e.name.toLowerCase() === target) {
+          out.push({
+            project: pName,
+            projObj: p,
+            type: e.type || 'Internal',
+            alloc: parseFloat(String(e.alloc || e.allocation || 0).replace('%', '')) || 0,
+            billRate: String(e.billRate || '').trim(),
+            expertise: e.expertise || '',
+            start: e.start || p.start || '',
+            end: e.end || p.end || ''
+          });
+        }
+      });
+    }
+    return out;
+  }
+
+  function formatRateStr(rateVal) {
+    var s = String(rateVal || '').trim();
+    if (!s || s === '-' || isNaN(parseFloat(s)) || parseFloat(s) <= 0) return 'Not Specified';
+    return '$' + s + '/hr';
+  }
+
   function answerQueryLocal(query, context) {
-    var q = (query || '').toLowerCase().trim();
+    context = context || {};
+    var qRaw = (query || '').trim();
+    var q = normalizeQueryText(qRaw).toLowerCase();
     var now = new Date();
+    var todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     var P = getProjects();
     var R = getResources();
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // ROUTE 1: BANDWIDTH MENU DATA
-    // ─────────────────────────────────────────────────────────────────────────
-    var bwThreshold = parseBandwidthThreshold(q);
-    var bwTf = parseRevenueTimeframe(q);
-    var isBwExplicit = /(bandwidth|band width|free bandwidth|bandwidth matrix|bandwidth data|bandwidth report|free capacity|available bandwidth|%\s*free|\bfree\s*\d+%\b|\b\d+%\s*free\b|fully available|fully committed|partially available)/i.test(q);
-    var isBandwidthQuery = isBwExplicit || (bwThreshold !== null);
+    var tf = parseRevenueTimeframe(qRaw);
+    var buTarget = 'All';
+    if (/\bnitor\b/i.test(q)) buTarget = 'Nitor';
+    else if (/\bascendion\b/i.test(q)) buTarget = 'Ascendion';
+    else if (/\buxreactor\b/i.test(q)) buTarget = 'UXReactor';
 
-    if (isBandwidthQuery) {
-      var matchedBwRes = null;
-      // Only do resource lookup if query does not look like general / as-of-today question
-      if (!/(today|as of today|current|all|matrix|menu|report|overview|team)/i.test(q) || bwThreshold === null) {
-        matchedBwRes = findBestResource(q);
+    var expMatch = q.match(/(researcher|research|experience designer|designer|\bux\b|strategy|accessibility|\bba\b|business analyst|operations)/i);
+    var expTarget = expMatch ? expMatch[1] : null;
+
+    var locMatch = q.match(/\b(india|usa|us|america|colombia|mexico|uk|pl|poland|ro|romania)\b/i);
+    var locTarget = locMatch ? (locMatch[1].toLowerCase() === 'us' || locMatch[1].toLowerCase() === 'america' ? 'USA' : locMatch[1]) : null;
+
+    var matchedResList = findMatchingResources(qRaw);
+    var matchedProjList = findMatchingProjects(qRaw);
+
+    // Follow-up pronoun resolution ("what is her bandwidth?", "who is on that project?")
+    if (!matchedResList.length && /\b(she|her|hers|he|his|him|that person|that resource)\b/i.test(q) && context.lastResource) {
+      var lrObj = R.find(function(x){ return x.name.toLowerCase() === String(context.lastResource).toLowerCase(); });
+      if (lrObj) matchedResList = [{ name: lrObj.name, resource: lrObj, score: 1.5 }];
+    }
+    if (!matchedProjList.length && /\b(that project|this project|same project)\b/i.test(q) && context.lastProject && P[context.lastProject]) {
+      matchedProjList = [{ name: context.lastProject, project: P[context.lastProject], score: 1.5 }];
+    }
+
+    var matchedRes = matchedResList.length ? matchedResList[0] : null;
+    var matchedProj = matchedProjList.length ? matchedProjList[0] : null;
+
+    var isRateQuery = /(bill\s*rate|billrate|pay\s*rate|payrate|hourly\s*rate|\brate\b|\brates\b|how much.*getting|how much.*charge)/i.test(q);
+    var financeLockNote = (typeof window.financeDataVisible !== 'undefined' && !window.financeDataVisible)
+      ? '\n\n_Note: Finance figures are masked (`****`) because Finance Data is currently locked — toggle **Show Finance Data** in the header to reveal exact amounts._'
+      : '';
+    var isJoinQuery = /\b(joined|join|joiner|joiners|new hire|hired|doj|date of join|date of joining)\b/i.test(q);
+    var isExitQuery = /\b(exited|exit|exits|left|resigned|doe|date of exit|former)\b/i.test(q);
+    var isLeaveQuery = /\b(leave|maternity|long leave|on leave|returning from)\b/i.test(q);
+    var isBenchQuery = /\b(bench|on bench|bench period|bench lwd|tlwd)\b/i.test(q);
+    var isOpenRolesQuery = /\b(open role|open roles|hiring|pipeline|vacancy|vacancies|unfilled)\b/i.test(q);
+    var isStatusNotesQuery = /(working status|status note|status & activity|current activity|bw notes)/i.test(q);
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // ROUTE 0: RESOURCE + PROJECT COMBINED QUERY (e.g., "bill rate for Siva for ZWickroell")
+    // ─────────────────────────────────────────────────────────────────────────
+    var isProjectListIntent = /\b(which|what|list|show|all|any)\s+(?:are\s+)?(?:the\s+)?projects?\b/i.test(q) || /\bprojects?\s+(?:which|that)\s+(?:is|are)\s+(?:ending|starting|kicking|kickoff)/i.test(q);
+    if (matchedResList.length && matchedProjList.length && !isProjectListIntent && !isJoinQuery && !isExitQuery) {
+      // Disambiguate: prefer project+resource pair where the resource actually has an engagement on the project
+      var chosenProj = matchedProj;
+      var chosenRes = matchedRes;
+      var pairEngs = [];
+
+      for (var pi = 0; pi < matchedProjList.length && !pairEngs.length; pi++) {
+        var cp = matchedProjList[pi];
+        var engs = cp.project.engagements || [];
+        for (var ri = 0; ri < matchedResList.length; ri++) {
+          var cr = matchedResList[ri];
+          var hits = engs.filter(function(e){ return e && !e.open && e.name && e.name.toLowerCase() === cr.name.toLowerCase(); });
+          if (hits.length) {
+            chosenProj = cp;
+            chosenRes = cr;
+            pairEngs = hits;
+            break;
+          }
+        }
       }
 
-      // Parse filter options from query
-      var expMatch = q.match(/(researcher|research|experience designer|designer|ux|strategy|accessibility|\bba\b|business analyst)/i);
-      var expTarget = expMatch ? expMatch[1] : null;
+      var pData = chosenProj.project;
+      var rData = chosenRes.resource;
+      var resPayRate = formatRateStr(rData.billRate);
 
-      var locMatch = q.match(/(india|usa|us\b|america|colombia|mexico|uk\b|poland|romania)/i);
-      var locTarget = locMatch ? (locMatch[1].toLowerCase() === 'us' || locMatch[1].toLowerCase() === 'america' ? 'USA' : locMatch[1]) : null;
+      var outPair = '### 💼 [' + chosenRes.name + '](javascript:window.navigateToResource(\'' + chosenRes.name.replace(/'/g, "\\'") + '\')) on [' + chosenProj.name + '](javascript:window.navigateToProject(\'' + chosenProj.name.replace(/'/g, "\\'") + '\'))\n\n' +
+        '- **Project BU & Billing:** ' + getProjectBU(pData) + ' · ' + (pData.billing || 'Time & Material') + ' (Owner: ' + (pData.owner || '-') + ')\n';
 
-      var engType = null;
-      if (/\bsow\b/i.test(q)) engType = 'sow';
-      else if (/\binternal\b/i.test(q)) engType = 'internal';
+      if (pairEngs.length) {
+        pairEngs.forEach(function(eg, idx){
+          var lbl = pairEngs.length > 1 ? ('Engagement #' + (idx + 1)) : 'Project Engagement';
+          var effRate = eg.billRate || rData.billRate;
+          var rateSourceNote = eg.billRate ? '(Engagement Bill Rate)' : (rData.billRate ? '(Resource Default Rate)' : '');
+          outPair += '- **' + lbl + ' Bill Rate:** `' + formatRateStr(effRate) + '` ' + rateSourceNote + '\n' +
+            '- **Type & Allocation:** `' + (eg.type || 'Internal') + '` · `' + (eg.alloc || 0) + '% Allocation`\n' +
+            '- **Duration:** `' + formatDate(eg.start || pData.start) + '` → `' + (eg.end || pData.end ? formatDate(eg.end || pData.end) : 'Ongoing') + '`\n';
+        });
+      } else {
+        outPair += '- **Mapping Status:** `' + chosenRes.name + '` does not have an active or listed engagement inside **' + chosenProj.name + '**.\n' +
+          '- **Resource Directory Pay Rate:** `' + resPayRate + '`\n';
+        var actualTeam = (pData.engagements || []).filter(function(e){ return e && !e.open; });
+        if (actualTeam.length) {
+          outPair += '\n#### Assigned Team on ' + chosenProj.name + ':\n\n' +
+            '| Member | Type | Alloc | Bill Rate | Dates |\n' +
+            '| :--- | :--- | :--- | :--- | :--- |\n';
+          actualTeam.forEach(function(e){
+            outPair += '| [' + e.name + '](javascript:window.navigateToResource(\'' + e.name.replace(/'/g, "\\'") + '\')) | ' + (e.type || 'Internal') + ' | ' + (e.alloc || 0) + '% | **' + formatRateStr(e.billRate) + '** | ' + formatDate(e.start || pData.start) + ' → ' + (e.end || pData.end ? formatDate(e.end || pData.end) : 'Ongoing') + ' |\n';
+          });
+        }
+      }
+      return { text: outPair + financeLockNote, context: { lastResource: chosenRes.name, lastProject: chosenProj.name, lastTopic: 'rate' } };
+    }
 
-      // 1A. Specific employee bandwidth question
-      if (matchedBwRes && !bwThreshold && !expTarget && !locTarget && !/(today|as of today|team|overview|all)/i.test(q)) {
-        var empName = matchedBwRes.name;
-        var empObj = R.find(function(x){ return x.name.toLowerCase() === empName.toLowerCase(); }) || { name: empName };
-        var allBwRes = getBandwidthMenuData().resources;
-        var rBw = allBwRes.find(function(x){ return x.emp.toLowerCase() === empName.toLowerCase(); });
+    // Single-resource or single-project bill/pay rate question
+    if (isRateQuery && matchedRes && !matchedProj) {
+      var resEngs = getAllEngagementsForResource(matchedRes.name, P);
+      var outResRate = '### 💲 Rates for [' + matchedRes.name + '](javascript:window.navigateToResource(\'' + matchedRes.name.replace(/'/g, "\\'") + '\'))\n\n' +
+        '- **Resource Directory Pay Rate:** `' + formatRateStr(matchedRes.resource.billRate) + '`\n\n';
+      if (resEngs.length) {
+        outResRate += '| Project | Type | Alloc | Bill Rate | Dates |\n| :--- | :--- | :--- | :--- | :--- |\n';
+        resEngs.forEach(function(eg){
+          outResRate += '| [' + eg.project + '](javascript:window.navigateToProject(\'' + eg.project.replace(/'/g, "\\'") + '\')) | ' + eg.type + ' | ' + eg.alloc + '% | **' + formatRateStr(eg.billRate) + '** | ' + formatDate(eg.start) + ' → ' + (eg.end ? formatDate(eg.end) : 'Ongoing') + ' |\n';
+        });
+      } else {
+        outResRate += '_No project engagement bill rates mapped._';
+      }
+      return { text: outResRate + financeLockNote, context: { lastResource: matchedRes.name, lastTopic: 'rate' } };
+    }
 
-        var bwPct = rBw ? Math.round(rBw.bwFree * 100) : 0;
-        var utilPct = rBw ? Math.round(rBw.util * 100) : 100;
+    if (isRateQuery && matchedProj && !matchedRes) {
+      var pEngs = (matchedProj.project.engagements || []).filter(function(e){ return e && !e.open; });
+      var outProjRate = '### 💲 Bill Rates on [' + matchedProj.name + '](javascript:window.navigateToProject(\'' + matchedProj.name.replace(/'/g, "\\'") + '\'))\n\n';
+      if (pEngs.length) {
+        outProjRate += '| Resource | Type | Alloc | Bill Rate | Dates |\n| :--- | :--- | :--- | :--- | :--- |\n';
+        pEngs.forEach(function(e){
+          outProjRate += '| [' + e.name + '](javascript:window.navigateToResource(\'' + e.name.replace(/'/g, "\\'") + '\')) | ' + (e.type || 'Internal') + ' | ' + (e.alloc || 0) + '% | **' + formatRateStr(e.billRate) + '** | ' + formatDate(e.start || matchedProj.project.start) + ' → ' + (e.end || matchedProj.project.end ? formatDate(e.end || matchedProj.project.end) : 'Ongoing') + ' |\n';
+        });
+      } else {
+        outProjRate += '_No resource engagements assigned yet._';
+      }
+      return { text: outProjRate + financeLockNote, context: { lastProject: matchedProj.name, lastTopic: 'rate' } };
+    }
 
-        var outBwEmp = '### 📊 Bandwidth Menu — [' + empObj.name + '](javascript:window.navigateToBandwidth(\'' + empObj.name.replace(/'/g, "\\'") + '\'))\n\n' +
-          '- **Free Bandwidth:** `' + bwPct + '% Free`\n' +
-          '- **Billable Utilization:** `' + utilPct + '%`\n' +
-          '- **Expertise & Level:** ' + (empObj.expertise || empObj.designation || '-') + ' (' + (empObj.level || '-') + ')\n' +
-          '- **Location:** ' + (empObj.location || '-') + '\n' +
-          '- **Status:** ' + (empObj.status || 'Active') + '\n\n' +
-          '👉 [Open in Bandwidth Matrix](javascript:window.navigateToBandwidth(\'' + empObj.name.replace(/'/g, "\\'") + '\')) · [Open Resource Profile](javascript:window.navigateToResource(\'' + empObj.name.replace(/'/g, "\\'") + '\'))';
+    // ─────────────────────────────────────────────────────────────────────────
+    // ROUTE 1: JOINERS (DOJ) / EXITS (DOE) / LEAVE / BENCH / STATUS NOTES / DIRECTORY CATEGORIES
+    // ─────────────────────────────────────────────────────────────────────────
+    if (isJoinQuery) {
+      if (matchedRes && !tf.hasExplicitTime) {
+        var rj = matchedRes.resource;
+        var outJoinOne = '### 📅 Joining Details: [' + rj.name + '](javascript:window.navigateToResource(\'' + rj.name.replace(/'/g, "\\'") + '\'))\n\n' +
+          '- **Date of Join (DOJ):** `' + formatDate(rj.doj) + '`\n' +
+          '- **Business Unit:** ' + (rj.department || rj.designation || '-') + ' · **Emp Type:** ' + (rj.empType || 'FTE') + '\n' +
+          '- **Expertise & Level:** ' + (rj.expertise || '-') + ' (' + (rj.level || '-') + ')\n' +
+          '- **Location:** ' + (rj.location || '-') + ' · **Billable:** ' + (rj.billable || 'Billable');
+        return { text: outJoinOne, context: { lastResource: rj.name, lastTopic: 'doj' } };
+      }
+
+      var joinList = R.filter(function(r){
+        var d = parseDate(r.doj);
+        if (!d) return false;
+        if (tf.windowStart && tf.windowEnd) {
+          if (d < tf.windowStart || d > tf.windowEnd) return false;
+        }
+        if (buTarget !== 'All' && String(r.department || r.designation || '').toLowerCase().indexOf(buTarget.toLowerCase()) < 0) return false;
+        if (locTarget && String(r.location || '').toLowerCase().indexOf(locTarget.toLowerCase()) < 0) return false;
+        if (expTarget && String(r.expertise || '').toLowerCase().indexOf(expTarget.toLowerCase()) < 0) return false;
+        return true;
+      }).sort(function(a, b){
+        var da = parseDate(a.doj) || new Date(0);
+        var db = parseDate(b.doj) || new Date(0);
+        return tf.hasExplicitTime ? (da - db) : (db - da);
+      });
+
+      var joinTitle = tf.hasExplicitTime
+        ? (tf.relativeLabel || (tf.monthIdx !== null ? (MO_ORD[tf.monthIdx] + ' ' + tf.year) : (tf.quarter ? ('Q' + tf.quarter + ' ' + tf.year) : tf.year)))
+        : 'Recent Joiners (Latest First)';
+      var shownJoiners = tf.hasExplicitTime ? joinList : joinList.slice(0, 15);
+      var outJoin = '### 🆕 Resources Joined — ' + joinTitle + ' (' + joinList.length + ' Total)\n\n';
+      if (shownJoiners.length) {
+        outJoin += '| Resource | DOJ | Business Unit | Emp Type | Expertise & Level | Location | Status |\n| :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n';
+        shownJoiners.forEach(function(r){
+          var doeD = parseDate(r.doe);
+          var stLbl = (doeD && doeD < todayMid) ? ('Exited ' + formatDate(doeD)) : (parseDate(r.doj) > todayMid ? 'Yet to Join' : 'Active');
+          outJoin += '| [' + r.name + '](javascript:window.navigateToResource(\'' + r.name.replace(/'/g, "\\'") + '\')) | `' + formatDate(r.doj) + '` | ' + (r.department || r.designation || '-') + ' | ' + (r.empType || 'FTE') + ' | ' + (r.expertise || '-') + ' · ' + (r.level || '-') + ' | ' + (r.location || '-') + ' | ' + stLbl + ' |\n';
+        });
+      } else {
+        outJoin += '_No resources joined during **' + joinTitle + '** in the Resource Directory._';
+      }
+      return { text: outJoin, context: { lastTopic: 'doj' } };
+    }
+
+    if (isExitQuery) {
+      if (matchedRes && !tf.hasExplicitTime) {
+        var rx = matchedRes.resource;
+        var outExOne = '### 🚪 Exit Details: [' + rx.name + '](javascript:window.navigateToResource(\'' + rx.name.replace(/'/g, "\\'") + '\'))\n\n' +
+          '- **Date of Exit (DOE):** `' + (rx.doe ? formatDate(rx.doe) : 'Active (No exit date)') + '`\n' +
+          '- **Date of Join (DOJ):** `' + formatDate(rx.doj) + '`\n' +
+          '- **Business Unit:** ' + (rx.department || rx.designation || '-') + ' · **Location:** ' + (rx.location || '-');
+        return { text: outExOne, context: { lastResource: rx.name, lastTopic: 'doe' } };
+      }
+
+      var exitList = R.filter(function(r){
+        var d = parseDate(r.doe);
+        if (!d) return false;
+        if (tf.windowStart && tf.windowEnd && (d < tf.windowStart || d > tf.windowEnd)) return false;
+        if (buTarget !== 'All' && String(r.department || r.designation || '').toLowerCase().indexOf(buTarget.toLowerCase()) < 0) return false;
+        if (locTarget && String(r.location || '').toLowerCase().indexOf(locTarget.toLowerCase()) < 0) return false;
+        return true;
+      }).sort(function(a, b){ return (parseDate(b.doe) || new Date(0)) - (parseDate(a.doe) || new Date(0)); });
+
+      var exitTitle = tf.hasExplicitTime
+        ? (tf.relativeLabel || (tf.monthIdx !== null ? (MO_ORD[tf.monthIdx] + ' ' + tf.year) : (tf.quarter ? ('Q' + tf.quarter + ' ' + tf.year) : tf.year)))
+        : 'All Exited Resources';
+      var outEx = '### 🚪 Exited Resources — ' + exitTitle + ' (' + exitList.length + ' Total)\n\n';
+      if (exitList.length) {
+        outEx += '| Resource | DOE | DOJ | BU | Expertise | Location |\n| :--- | :--- | :--- | :--- | :--- | :--- |\n';
+        exitList.forEach(function(r){
+          outEx += '| [' + r.name + '](javascript:window.navigateToResource(\'' + r.name.replace(/'/g, "\\'") + '\')) | `' + formatDate(r.doe) + '` | ' + formatDate(r.doj) + ' | ' + (r.department || r.designation || '-') + ' | ' + (r.expertise || '-') + ' | ' + (r.location || '-') + ' |\n';
+        });
+      } else {
+        outEx += '_No exited resources found for the selected criteria._';
+      }
+      return { text: outEx, context: { lastTopic: 'doe' } };
+    }
+
+    if (isLeaveQuery) {
+      if (matchedRes) {
+        var rl = matchedRes.resource;
+        var lrOne = getLeaveInfoSafe(rl);
+        var outLvOne = '### 🗓️ Leave Status: [' + rl.name + '](javascript:window.navigateToResource(\'' + rl.name.replace(/'/g, "\\'") + '\'))\n\n';
+        if (lrOne) {
+          var onNow = isOnLeaveOn(rl, todayMid);
+          outLvOne += '- **Leave Type:** `' + lrOne.type + '` (' + (onNow ? 'Currently On Leave' : (lrOne.start > todayMid ? 'Upcoming' : 'Completed')) + ')\n' +
+            '- **Dates:** `' + formatDate(lrOne.start) + '` → `' + (lrOne.hasEnd ? formatDate(lrOne.end) : 'Open-ended') + '`';
+        } else {
+          outLvOne += '_No Maternity Leave or Long Leave recorded for **' + rl.name + '**._';
+        }
+        return { text: outLvOne, context: { lastResource: rl.name, lastTopic: 'leave' } };
+      }
+
+      var leaveList = R.map(function(r){ return { res: r, lr: getLeaveInfoSafe(r) }; }).filter(function(x){ return !!x.lr; });
+      var outLv = '### 🗓️ Resources on Maternity / Long Leave (' + leaveList.length + ' Total)\n\n';
+      if (leaveList.length) {
+        outLv += '| Resource | Leave Type | Start | End | Timing | BU |\n| :--- | :--- | :--- | :--- | :--- | :--- |\n';
+        leaveList.forEach(function(item){
+          var r = item.res, lr = item.lr;
+          var timing = isOnLeaveOn(r, todayMid) ? '**Active Now**' : (lr.start > todayMid ? ('Starts in ' + daysBetween(todayMid, lr.start) + 'd') : 'Ended');
+          outLv += '| [' + r.name + '](javascript:window.navigateToResource(\'' + r.name.replace(/'/g, "\\'") + '\')) | ' + lr.type + ' | ' + formatDate(lr.start) + ' | ' + (lr.hasEnd ? formatDate(lr.end) : 'TBD') + ' | ' + timing + ' | ' + (r.department || r.designation || '-') + ' |\n';
+        });
+      } else {
+        outLv += '_No resources currently have Maternity Leave or Long Leave scheduled._';
+      }
+      return { text: outLv, context: { lastTopic: 'leave' } };
+    }
+
+    if (isStatusNotesQuery) {
+      var notesArr = [];
+      if (typeof window.BW_STATUS_NOTES !== 'undefined' && window.BW_STATUS_NOTES) {
+        Object.keys(window.BW_STATUS_NOTES).forEach(function(k){
+          var n = window.BW_STATUS_NOTES[k];
+          if (n && (n.activity || n.workingWith || n.start || n.end)) {
+            notesArr.push({ emp: k, note: n });
+          }
+        });
+      }
+      var outNotes = '### 📝 Current Working Status & Activity Notes (' + notesArr.length + ' Saved)\n\n';
+      if (notesArr.length) {
+        outNotes += '| Resource | Working With | Activity | Dates |\n| :--- | :--- | :--- | :--- |\n';
+        notesArr.forEach(function(item){
+          outNotes += '| [' + item.emp + '](javascript:window.navigateToBandwidth(\'' + item.emp.replace(/'/g, "\\'") + '\')) | ' + (item.note.workingWith || '-') + ' | ' + (item.note.activity || '-') + ' | ' + (item.note.start ? formatDate(item.note.start) : '-') + ' → ' + (item.note.end ? formatDate(item.note.end) : '-') + ' |\n';
+        });
+      } else {
+        outNotes += '_No working status notes are currently saved on Bandwidth cards._';
+      }
+      return { text: outNotes, context: { lastTopic: 'notes' } };
+    }
+
+    if (isOpenRolesQuery) {
+      var openRoles = [];
+      for (var pOpen in P) {
+        var po = P[pOpen] || {};
+        (po.engagements || []).forEach(function(e){
+          if (e && e.open) {
+            openRoles.push({ project: pOpen, bu: getProjectBU(po), owner: po.owner || '-', role: e.roleTitle || e.expertise || '-', type: e.type || 'SOW', alloc: e.alloc || 100, billRate: e.billRate || '', start: e.start || po.start || '', end: e.end || po.end || '' });
+          }
+        });
+      }
+      var pipKeys = (typeof window.PIPELINE_DATA !== 'undefined' && window.PIPELINE_DATA) ? Object.keys(window.PIPELINE_DATA) : [];
+      var outOpen = '### 📋 Open Roles & Hiring Pipeline (' + openRoles.length + ' Open Roles)\n\n';
+      if (openRoles.length) {
+        outOpen += '| Project | Role / Expertise | Type | Alloc | Bill Rate | Start Date |\n| :--- | :--- | :--- | :--- | :--- | :--- |\n';
+        openRoles.forEach(function(or){
+          outOpen += '| [' + or.project + '](javascript:window.navigateToProject(\'' + or.project.replace(/'/g, "\\'") + '\')) | ' + or.role + ' | ' + or.type + ' | ' + or.alloc + '% | ' + formatRateStr(or.billRate) + ' | ' + formatDate(or.start) + ' |\n';
+        });
+      } else {
+        outOpen += '_No open roles are currently flagged inside Project engagements._\n';
+      }
+      if (pipKeys.length) {
+        outOpen += '\n#### Hiring Pipeline Entries (`' + pipKeys.length + ' Months`):\n';
+        pipKeys.slice(0, 6).forEach(function(pk){
+          var pv = window.PIPELINE_DATA[pk];
+          var valTxt = (typeof pv === 'object') ? JSON.stringify(pv) : fmtUSD(pv);
+          outOpen += '- `' + pk + '`: ' + valTxt + '\n';
+        });
+      }
+      return { text: outOpen, context: { lastTopic: 'pipeline' } };
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // ROUTE 2: BANDWIDTH MENU DATA (As of Today, Next 30 Days, Individual, Month/Quarter, Thresholds)
+    // ─────────────────────────────────────────────────────────────────────────
+    var bwThreshold = parseBandwidthThreshold(q);
+    var isBwExplicit = /(bandwidth|band width|bandiwth|bandwith|bandwdth|free bandwidth|bandwidth matrix|bandwidth data|bandwidth report|free capacity|available bandwidth|next 30 days|within 30 days|%\s*free|\bfree\s*\d+%\b|\b\d+%\s*free\b|fully available|fully committed|partially available)/i.test(q);
+    var isBandwidthQuery = isBwExplicit || (bwThreshold !== null) || isBenchQuery;
+
+    if (isBandwidthQuery) {
+      var engType = /\binternal\b/i.test(q) ? 'internal' : 'sow';
+      var isNext30Q = /(next\s*30\s*days?|within\s*30\s*days?|30\s*days?\s*bandwidth|coming\s*free)/i.test(q) || (tf.isRelativeDays && tf.daysWindow === 30);
+
+      // Specific employee bandwidth question ("what is the shreya's bandiwth", "shreya bandwidth")
+      if (matchedRes && !bwThreshold && !expTarget && !locTarget && !isNext30Q && !/\b(all|team|everyone|overview|matrix|report|compare)\b/i.test(q)) {
+        var empObj = matchedRes.resource;
+        var sowLive = computeBandwidthWithFilters({ engType: 'sow', monthIdx: tf.monthIdx, year: tf.year, quarter: tf.quarter });
+        var intLive = computeBandwidthWithFilters({ engType: 'internal', monthIdx: tf.monthIdx, year: tf.year, quarter: tf.quarter });
+        var rSow = sowLive.allResources.find(function(x){ return x.emp.toLowerCase() === empObj.name.toLowerCase(); });
+        var rInt = intLive.allResources.find(function(x){ return x.emp.toLowerCase() === empObj.name.toLowerCase(); });
+
+        var doeD = parseDate(empObj.doe);
+        var dojD = parseDate(empObj.doj);
+        var lrEmp = getLeaveInfoSafe(empObj);
+        var onLeaveNow = isOnLeaveOn(empObj, todayMid);
+        var engList = getAllEngagementsForResource(empObj.name, P).filter(function(eg){
+          var ee = parseDate(eg.end);
+          return !ee || ee >= todayMid;
+        });
+
+        var sowFreePct = rSow ? Math.round(rSow.bwFree * 100) : null;
+        var sowUsedPct = rSow ? Math.round(rSow.util * 100) : null;
+        var intFreePct = rInt ? Math.round(rInt.bwFree * 100) : null;
+        var intUsedPct = rInt ? Math.round(rInt.util * 100) : null;
+
+        var outBwEmp = '### 📊 Bandwidth — [' + empObj.name + '](javascript:window.navigateToBandwidth(\'' + empObj.name.replace(/'/g, "\\'") + '\'))\n\n';
+        if (doeD && doeD < todayMid) {
+          outBwEmp += '- **Status:** `Exited` (DOE: `' + formatDate(doeD) + '`) — excluded from active Bandwidth.\n';
+        } else if (dojD && dojD > todayMid) {
+          outBwEmp += '- **Status:** `Yet to Join` (DOJ: `' + formatDate(dojD) + '`).\n';
+        } else if (onLeaveNow) {
+          outBwEmp += '- **Leave Status:** `' + lrEmp.type + '` (`' + formatDate(lrEmp.start) + '` → `' + (lrEmp.hasEnd ? formatDate(lrEmp.end) : 'TBD') + '`)\n' +
+            '- **Bandwidth Visibility:** Hidden from live *Bandwidth as of today* cards & KPIs while on leave.\n';
+        } else if (String(empObj.billable || '').toLowerCase() !== 'billable') {
+          outBwEmp += '- **Classification:** `' + (empObj.billable || 'Non-Billable') + '` (Bandwidth cards & KPIs track Billable resources only).\n';
+        } else {
+          outBwEmp += '- **SOW Free Bandwidth (' + sowLive.period + '):** `' + (sowFreePct !== null ? sowFreePct + '% Free' : '-') + '` (`' + (sowUsedPct !== null ? sowUsedPct + '% Committed' : '-') + '`)\n' +
+            '- **Internal Utilization / Free:** `' + (intUsedPct !== null ? intUsedPct + '% Internal' : '-') + '` (`' + (intFreePct !== null ? intFreePct + '% Free' : '-') + '`)\n';
+        }
+
+        outBwEmp += '- **Expertise & Level:** ' + (empObj.expertise || '-') + ' (' + (empObj.level || '-') + ') · **BU:** ' + (empObj.department || empObj.designation || '-') + '\n' +
+          '- **Location:** ' + (empObj.location || '-') + '\n';
+
+        if (empObj.benchStart || empObj.benchLwd || empObj.benchPeriod) {
+          outBwEmp += '- **Bench Details:** Start `' + (empObj.benchStart ? formatDate(empObj.benchStart) : '-') + '` · TLWD `' + (empObj.benchLwd ? formatDate(empObj.benchLwd) : '-') + '` ' + (empObj.benchPeriod ? '(' + empObj.benchPeriod + ')' : '') + '\n';
+        }
+        var bwNote = (typeof window.getBwStatusNote === 'function') ? window.getBwStatusNote(empObj.name) : null;
+        if (bwNote && (bwNote.activity || bwNote.workingWith)) {
+          outBwEmp += '- **Current Working Status:** ' + (bwNote.workingWith ? ('With **' + bwNote.workingWith + '** — ') : '') + (bwNote.activity || '') + '\n';
+        }
+        if (engList.length) {
+          outBwEmp += '\n#### Active & Upcoming Project Engagements:\n\n';
+          engList.forEach(function(eg){
+            outBwEmp += '- [' + eg.project + '](javascript:window.navigateToProject(\'' + eg.project.replace(/'/g, "\\'") + '\')) (`' + eg.type + '`, `' + eg.alloc + '%`, Bill Rate: `' + formatRateStr(eg.billRate) + '`, `' + formatDate(eg.start) + '` → `' + (eg.end ? formatDate(eg.end) : 'Ongoing') + '`)\n';
+          });
+        } else {
+          outBwEmp += '\n_No active or upcoming project engagements assigned._\n';
+        }
+
+        if (matchedResList.length > 1) {
+          outBwEmp += '\n_Other matching names: ' + matchedResList.slice(1, 4).map(function(m){ return m.name; }).join(', ') + '_';
+        }
+
         return { text: outBwEmp, context: { lastTopic: 'bandwidth', lastResource: empObj.name } };
       }
 
-      // 1B. Filtered Bandwidth Overview (Month, Threshold, Expertise, Location, Engagement Type)
+      // Filtered Bandwidth Report (Live)
       var bwResult = computeBandwidthWithFilters({
-        monthIdx: bwTf.monthIdx,
-        year: bwTf.year,
-        quarter: bwTf.quarter,
-        threshold: bwThreshold,
+        monthIdx: isNext30Q ? null : tf.monthIdx,
+        year: tf.year,
+        quarter: isNext30Q ? null : tf.quarter,
+        next30: isNext30Q,
+        threshold: isBenchQuery && !bwThreshold ? { type: 'exact', threshold: 100, label: 'On Bench / 100% Free' } : bwThreshold,
         engType: engType,
         expertise: expTarget,
         location: locTarget
       });
 
-      var activeFilters = [];
-      if (bwTf.monthIdx !== null || bwTf.quarter !== null) activeFilters.push('Period: ' + bwResult.period);
-      if (bwThreshold) activeFilters.push('Threshold: ' + bwResult.thresholdLabel);
-      if (expTarget) activeFilters.push('Expertise: ' + expTarget);
-      if (locTarget) activeFilters.push('Location: ' + locTarget);
-      if (engType) activeFilters.push('Type: ' + engType.toUpperCase());
-
-      var filterHeader = '';
-      if (bwThreshold) {
-        var periodSuffix = (bwTf.monthIdx !== null || bwTf.quarter !== null) ? (' in ' + bwResult.period) : (' (' + bwResult.period + ')');
-        filterHeader = ' — Resources with ' + bwThreshold.label + ' · ' + bwResult.matchingCount + ' Total';
-      } else if (activeFilters.length > 0) {
-        filterHeader = ' — ' + activeFilters.join(' · ') + ' (' + bwResult.matchingCount + ' Total)';
-      } else {
-        filterHeader = ' Overview (' + bwResult.period + ')';
-      }
-
-      var outBw = '### 📊 Resource Bandwidth Report' + filterHeader + '\n\n' +
-        '- **Period:** `' + bwResult.period + '`\n' +
-        '- **Fully Available (100% Free):** `' + bwResult.fullyAvailableCount + ' Resources`\n' +
+      var outBw = '### 📊 Resource Bandwidth Report — ' + bwResult.period + '\n\n' +
+        '- **Fully Available (≥99% Free):** `' + bwResult.fullyAvailableCount + ' Resources`\n' +
         '- **Partially Available (>0% Free):** `' + bwResult.partiallyAvailableCount + ' Resources`\n' +
         '- **Fully Committed (0% Free):** `' + bwResult.fullyCommittedCount + ' Resources`\n' +
-        '- **Showing in Bandwidth Tab:** `' + bwResult.matchingCount + ' of ' + bwResult.totalResources + ' Resources`\n\n';
+        '- **Showing:** `' + bwResult.matchingCount + ' of ' + bwResult.totalResources + ' Active Billable Resources` _(excludes Exited & members on Leave)_\n\n';
 
       if (bwResult.resources.length > 0) {
-        outBw += '| Resource | Free Bandwidth | Expertise & Level | Location | Status / Onboarding |\n' +
-          '| :--- | :--- | :--- | :--- | :--- |\n';
-        var displayList = bwResult.resources;
-        displayList.forEach(function(r){
+        outBw += '| Resource | Free Bandwidth | Expertise & Level | Location | Details |\n| :--- | :--- | :--- | :--- | :--- |\n';
+        bwResult.resources.forEach(function(r){
           var bwP = Math.round(r.bwFree * 100);
-          var statusNote = r.status || 'Available';
-          outBw += '| [' + r.emp + '](javascript:window.navigateToBandwidth(\'' + r.emp.replace(/'/g, "\\'") + '\')) | **' + bwP + '%** | ' + (r.expertise || '-') + ' · ' + (r.level || '-') + ' | ' + (r.location || '-') + ' | ' + statusNote + ' |\n';
+          outBw += '| [' + r.emp + '](javascript:window.navigateToBandwidth(\'' + r.emp.replace(/'/g, "\\'") + '\')) | **' + bwP + '% Free** | ' + (r.expertise || '-') + ' · ' + (r.level || '-') + ' | ' + (r.location || '-') + ' | ' + (r.status || 'Available') + ' |\n';
         });
       } else {
-        outBw += '_No resources matching these filter criteria were found in the Bandwidth menu dataset._';
+        outBw += '_No resources matching these filter criteria were found._';
       }
 
       return { text: outBw, context: { lastTopic: 'bandwidth' } };
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // ROUTE 2: UTILIZATION MENU DATA
+    // ROUTE 3: UTILIZATION MENU DATA
     // ─────────────────────────────────────────────────────────────────────────
-    var isUtilQuery = /(utilization|util|billable util|billable utilization|timesheet|timesheets|team utilization|utilization rate|utilization report|overall utilization)/i.test(q);
-
+    var isUtilQuery = /(utilization|utilizaton|utilisaton|\butil\b|billable util|billable utilization|timesheet|timesheets)/i.test(q);
     if (isUtilQuery) {
-      var uData = getUtilizationMenuData();
+      var monthKeysFilter = [];
+      if (tf.monthIdx !== null) {
+        monthKeysFilter = [MO_ORD[tf.monthIdx] + '-' + String(tf.year).slice(-2)];
+      } else if (tf.quarter) {
+        var qMapU = { 1: ['Jan','Feb','Mar'], 2: ['Apr','May','Jun'], 3: ['Jul','Aug','Sep'], 4: ['Oct','Nov','Dec'] };
+        monthKeysFilter = (qMapU[tf.quarter] || []).map(function(m){ return m + '-' + String(tf.year).slice(-2); });
+      } else if (tf.isYearOnly) {
+        monthKeysFilter = MO_ORD.map(function(m){ return m + '-' + String(tf.year).slice(-2); });
+      }
 
-      var outU = '### 📈 Utilization Menu Overview (From HTML Utilization Data)\n\n' +
-        '- **Overall Team Utilization:** `' + uData.overallUtilization + '` (Billable Work Only)\n' +
-        '- **Active Billable Projects Tracked:** `' + uData.activeProjectsCount + ' Projects`\n' +
-        '- **Team Members in View:** `' + uData.resourcesCount + ' Resources`\n\n' +
+      // Specific employee utilization
+      if (matchedRes) {
+        var rU = matchedRes.resource;
+        var rawU = getRawData().filter(function(d){ return String(d.emp || '').toLowerCase() === rU.name.toLowerCase(); });
+        if (monthKeysFilter.length) rawU = rawU.filter(function(d){ return monthKeysFilter.indexOf(d.month) >= 0; });
+        var pctVal = (typeof window.calcInternalWorkdayPct === 'function' && monthKeysFilter.length)
+          ? window.calcInternalWorkdayPct(rU.name, monthKeysFilter)
+          : (rawU.length ? Math.round((rawU.reduce(function(s, d){ return s + (Number(d.billU) || 0); }, 0) / rawU.length) * 100) : 0);
+        var byMo = {};
+        rawU.forEach(function(d){
+          if (!byMo[d.month]) byMo[d.month] = { sum: 0, cnt: 0, projs: new Set() };
+          byMo[d.month].sum += (Number(d.billU) || 0);
+          byMo[d.month].cnt++;
+          if (d.project) byMo[d.month].projs.add(d.project);
+        });
+        var outIndU = '### 📈 Internal Utilization — [' + rU.name + '](javascript:window.navigateToResource(\'' + rU.name.replace(/'/g, "\\'") + '\'))\n\n' +
+          '- **Billable Type:** `' + (rU.billable || 'Billable') + '` · **Overall Utilization:** `' + pctVal + '%`\n\n';
+        var moKeysU = Object.keys(byMo);
+        if (moKeysU.length) {
+          outIndU += '| Month | Utilization | Internal Projects |\n| :--- | :--- | :--- |\n';
+          moKeysU.forEach(function(mk){
+            var mObj = byMo[mk];
+            var mp = typeof window.calcInternalWorkdayPct === 'function' ? window.calcInternalWorkdayPct(rU.name, [mk]) : Math.round((mObj.sum / mObj.cnt) * 100);
+            outIndU += '| **' + mk + '** | `' + mp + '%` | ' + Array.from(mObj.projs).join(', ') + ' |\n';
+          });
+        } else {
+          outIndU += '_No Internal allocation entries found in the selected period._';
+        }
+        return { text: outIndU, context: { lastTopic: 'utilization', lastResource: rU.name } };
+      }
+
+      var uData = getUtilizationMenuData({
+        monthKeys: monthKeysFilter.length ? monthKeysFilter : null,
+        expertise: expTarget,
+        location: locTarget
+      });
+
+      var uSub = monthKeysFilter.length ? (' (' + monthKeysFilter.join(', ') + ')') : '';
+      var outU = '### 📈 Utilization Menu Overview' + uSub + '\n\n' +
+        '- **Overall Billable Utilization:** `' + uData.overallUtilization + '` _(Billable resources only; excludes Non-Billable, SG&A & leave days)_\n' +
+        '- **Active Internal Projects:** `' + uData.activeProjectsCount + ' Projects`\n' +
+        '- **Billable Resources Counted:** `' + uData.resourcesCount + ' Resources`\n\n' +
         '#### Monthly Utilization Progression:\n\n' +
-        '| Month | Billable Utilization % |\n' +
-        '| :--- | :--- |\n';
-
+        '| Month | Billable Utilization % |\n| :--- | :--- |\n';
       for (var mo in uData.monthlyUtil) {
         outU += '| **' + mo + '** | `' + uData.monthlyUtil[mo] + '` |\n';
       }
-
-      outU += '\n#### Utilization by Expertise Area:\n\n' +
-        '| Expertise | Utilization % |\n' +
-        '| :--- | :--- |\n';
-
+      outU += '\n#### Utilization by Expertise Area:\n\n| Expertise | Utilization % |\n| :--- | :--- |\n';
       for (var exp in uData.expertiseUtil) {
         outU += '| **' + exp + '** | `' + uData.expertiseUtil[exp] + '` |\n';
       }
-
       return { text: outU, context: { lastTopic: 'utilization' } };
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // ROUTE 3: REVENUE & COGS MENU DATA
+    // ROUTE 4: PROJECTS ENDING & PROJECT KICKOFFS (Strictly separated!)
     // ─────────────────────────────────────────────────────────────────────────
-    var isRevenueQuery = /(revenue|revenues|revene|revnue|earning|earnings|income|cogs|runrate|run rate|billing amount|project revenue)/i.test(q);
+    var hasEndVerb = /(end|ending|ends|finish|finishing|completing|complete|conclude|closing|close|wrap up|wrapping up|expir|deadline)/i.test(q);
+    var hasKickoffVerb = /(kickoff|kicckoff|kickof|kick off|start|starts|started|starting|launch|launching|begin|beginning|yet to start|new project)/i.test(q);
+    var isProjectScope = /(project|projects|proj|this month|next month|30 days?|soon|when|what|which|list|show|all|any|nitor|ascendion|uxreactor)/i.test(q);
 
+    // 4A. Project Kickoffs (BEFORE ending so "what project will kickoff soon" NEVER hits ending!)
+    if (hasKickoffVerb && isProjectScope && !matchedProj) {
+      var kickoffMatches = [];
+      for (var pkS in P) {
+        var ps = P[pkS] || {};
+        if (buTarget !== 'All' && getProjectBU(ps).toLowerCase() !== buTarget.toLowerCase()) continue;
+        var sObj = parseDate(ps.start);
+        if (!sObj) continue;
+        var sMid = new Date(sObj.getFullYear(), sObj.getMonth(), sObj.getDate());
+        var diffStart = daysBetween(todayMid, sMid);
+
+        if (tf.windowStart && tf.windowEnd) {
+          if (sMid >= tf.windowStart && sMid <= tf.windowEnd) {
+            kickoffMatches.push({ name: pkS, project: ps, startDate: sMid, diff: diffStart });
+          }
+        } else if (diffStart >= 0) {
+          kickoffMatches.push({ name: pkS, project: ps, startDate: sMid, diff: diffStart });
+        }
+      }
+      kickoffMatches.sort(function(a, b){ return a.startDate - b.startDate; });
+
+      var kHeader = tf.hasExplicitTime
+        ? ('### 🚀 Project Kickoffs — ' + (tf.relativeLabel || (tf.monthIdx !== null ? (MO_ORD[tf.monthIdx] + ' ' + tf.year) : tf.year)) + ' (' + kickoffMatches.length + ' Projects)')
+        : ('### 🚀 Upcoming Project Kickoffs (' + kickoffMatches.length + ' Yet to Start)');
+      var outStarts = kHeader + '\n\n';
+
+      if (kickoffMatches.length) {
+        outStarts += '| Project | Start Date | End Date | Timing | BU | Owner |\n| :--- | :--- | :--- | :--- | :--- | :--- |\n';
+        kickoffMatches.forEach(function(item){
+          var timing = item.diff > 0 ? ('In ' + item.diff + ' days') : (item.diff === 0 ? '**Today**' : (Math.abs(item.diff) + ' days ago'));
+          outStarts += '| [' + item.name + '](javascript:window.navigateToProject(\'' + item.name.replace(/'/g, "\\'") + '\')) | `' + formatDate(item.startDate) + '` | ' + formatDate(item.project.end) + ' | ' + timing + ' | ' + getProjectBU(item.project) + ' | ' + (item.project.owner || '-') + ' |\n';
+        });
+      } else {
+        // Show most recently started active projects for helpful context
+        var recentStarts = [];
+        for (var pkR in P) {
+          var pr = P[pkR] || {};
+          var sdR = parseDate(pr.start);
+          if (sdR) recentStarts.push({ name: pkR, project: pr, startDate: sdR, diff: daysBetween(todayMid, sdR) });
+        }
+        recentStarts.sort(function(a, b){ return b.startDate - a.startDate; });
+        outStarts += '_No projects in the Project Directory have a future start date' + (tf.hasExplicitTime ? ' in the requested window' : ' after ' + formatDate(todayMid)) + '._\n\n**Most Recently Started Projects:**\n\n' +
+          '| Project | Start Date | End Date | Owner |\n| :--- | :--- | :--- | :--- |\n';
+        recentStarts.slice(0, 8).forEach(function(item){
+          outStarts += '| [' + item.name + '](javascript:window.navigateToProject(\'' + item.name.replace(/'/g, "\\'") + '\')) | `' + formatDate(item.startDate) + '` | ' + formatDate(item.project.end) + ' | ' + (item.project.owner || '-') + ' |\n';
+        });
+      }
+      return { text: outStarts, context: { lastTopic: 'kickoffs' } };
+    }
+
+    // 4B. Projects Ending Soon / This Month / In N Days / Month / Quarter
+    if (hasEndVerb && isProjectScope && !matchedProj) {
+      var winS = tf.windowStart;
+      var winE = tf.windowEnd;
+      var soonThresholdDays = /\bsoon\b/i.test(q) ? 45 : null;
+      var allFutureEnds = [];
+      var filteredEnds = [];
+
+      for (var pName3 in P) {
+        var p3 = P[pName3] || {};
+        if (buTarget !== 'All' && getProjectBU(p3).toLowerCase() !== buTarget.toLowerCase()) continue;
+        var eObj = parseDate(p3.end);
+        if (!eObj) continue;
+        var eMid = new Date(eObj.getFullYear(), eObj.getMonth(), eObj.getDate());
+        var diffEnd3 = daysBetween(todayMid, eMid);
+
+        if (winS && winE) {
+          if (eMid >= winS && eMid <= winE) {
+            filteredEnds.push({ name: pName3, project: p3, endDate: eMid, diff: diffEnd3 });
+          }
+        } else if (diffEnd3 >= 0) {
+          var row3 = { name: pName3, project: p3, endDate: eMid, diff: diffEnd3 };
+          allFutureEnds.push(row3);
+          if (!soonThresholdDays || diffEnd3 <= soonThresholdDays) {
+            filteredEnds.push(row3);
+          }
+        }
+      }
+
+      filteredEnds.sort(function(a, b){ return a.endDate - b.endDate; });
+      allFutureEnds.sort(function(a, b){ return a.endDate - b.endDate; });
+
+      var periodDesc = tf.hasExplicitTime
+        ? (tf.relativeLabel || (tf.monthIdx !== null ? (MO_ORD[tf.monthIdx] + ' ' + tf.year) : (tf.quarter ? ('Q' + tf.quarter + ' ' + tf.year) : tf.year)))
+        : 'Ending Soonest';
+      var outEnds = '### ⏳ Projects Ending — ' + periodDesc + ' (' + filteredEnds.length + ' Found)\n\n';
+
+      if (filteredEnds.length) {
+        outEnds += '| Project | End Date | Timing | BU | Billing | Owner |\n| :--- | :--- | :--- | :--- | :--- | :--- |\n';
+        filteredEnds.forEach(function(item){
+          var timing = item.diff > 0 ? ('**' + item.diff + ' days left**') : (item.diff === 0 ? '**Ends Today**' : ('Ended ' + Math.abs(item.diff) + ' days ago'));
+          outEnds += '| [' + item.name + '](javascript:window.navigateToProject(\'' + item.name.replace(/'/g, "\\'") + '\')) | `' + formatDate(item.endDate) + '` | ' + timing + ' | ' + getProjectBU(item.project) + ' | ' + (item.project.billing || '-') + ' | ' + (item.project.owner || '-') + ' |\n';
+        });
+      } else {
+        outEnds += '_No projects have an end date falling in **' + periodDesc + '**._';
+        if (allFutureEnds.length) {
+          outEnds += '\n\n**Next Upcoming Project End Dates:**\n\n| Project | End Date | Remaining Days | Owner |\n| :--- | :--- | :--- | :--- |\n';
+          allFutureEnds.slice(0, 7).forEach(function(item){
+            outEnds += '| [' + item.name + '](javascript:window.navigateToProject(\'' + item.name.replace(/'/g, "\\'") + '\')) | `' + formatDate(item.endDate) + '` | ' + item.diff + ' days left | ' + (item.project.owner || '-') + ' |\n';
+          });
+        }
+      }
+
+      // Also list member-level offboardings ending in that window if relevant
+      if (winS && winE) {
+        var engEndings = [];
+        for (var pkE in P) {
+          var pe = P[pkE] || {};
+          (pe.engagements || []).forEach(function(eg){
+            if (!eg || eg.open || !eg.name) return;
+            var ed = parseDate(eg.end);
+            if (ed && ed >= winS && ed <= winE) {
+              engEndings.push({ emp: eg.name, project: pkE, endDate: ed, alloc: eg.alloc || 0 });
+            }
+          });
+        }
+        engEndings.sort(function(a, b){ return a.endDate - b.endDate; });
+        if (engEndings.length) {
+          outEnds += '\n#### Team Member Engagements Offboarding in ' + periodDesc + ' (' + engEndings.length + '):\n\n' +
+            '| Resource | Project | Offboard Date | Alloc |\n| :--- | :--- | :--- | :--- |\n';
+          engEndings.slice(0, 12).forEach(function(ee){
+            outEnds += '| [' + ee.emp + '](javascript:window.navigateToResource(\'' + ee.emp.replace(/'/g, "\\'") + '\')) | [' + ee.project + '](javascript:window.navigateToProject(\'' + ee.project.replace(/'/g, "\\'") + '\')) | `' + formatDate(ee.endDate) + '` | ' + ee.alloc + '% |\n';
+          });
+        }
+      }
+
+      return { text: outEnds, context: { lastTopic: 'endings' } };
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // ROUTE 5: REVENUE & COGS MENU DATA
+    // ─────────────────────────────────────────────────────────────────────────
+    var isRevenueQuery = /(revenue|revenues|revene|revnue|earning|earnings|income|cogs|runrate|run rate|billing amount|project revenue|cost)/i.test(q);
     if (isRevenueQuery) {
-      var buTarget = 'All';
-      if (/nitor/i.test(q)) buTarget = 'Nitor';
-      else if (/ascendion/i.test(q)) buTarget = 'Ascendion';
-      else if (/uxreactor/i.test(q)) buTarget = 'UXReactor';
+      // Single-project revenue in period
+      if (matchedProj) {
+        var mIdxP = tf.monthIdx !== null ? tf.monthIdx : now.getMonth();
+        var yrP = tf.year || now.getFullYear();
+        var mDataP = computeMonthRevenue(yrP, mIdxP, 'All');
+        var pRevEntry = mDataP.projects.find(function(x){ return x.name === matchedProj.name; });
+        var pContrib = mDataP.contributors.filter(function(c){ return c.project === matchedProj.name; });
+        var outPR = '### 💵 Revenue for [' + matchedProj.name + '](javascript:window.navigateToProject(\'' + matchedProj.name.replace(/'/g, "\\'") + '\')) — ' + mDataP.period + '\n\n' +
+          '- **Monthly Revenue:** `' + fmtUSD(pRevEntry ? pRevEntry.monthlyRevenue : 0) + '`\n' +
+          '- **Business Unit:** ' + getProjectBU(matchedProj.project) + ' · **Billing:** ' + (matchedProj.project.billing || '-') + '\n\n';
+        if (pContrib.length) {
+          outPR += '| Resource | Bill Rate | Alloc | Working Days | Revenue |\n| :--- | :--- | :--- | :--- | :--- |\n';
+          pContrib.forEach(function(c){
+            outPR += '| [' + c.name + '](javascript:window.navigateToResource(\'' + c.name.replace(/'/g, "\\'") + '\')) | $' + c.hourlyRate + '/hr | ' + c.alloc + '% | ' + c.workingDays + ' | **' + fmtUSD(c.monthlyRevenue) + '** |\n';
+          });
+        }
+        return { text: outPR, context: { lastTopic: 'revenue', lastProject: matchedProj.name } };
+      }
 
-      var tf = parseRevenueTimeframe(q);
-
-      // 3A. Quarter Revenue
       if (tf.quarter !== null) {
         var qData = computeQuarterRevenue(tf.year, tf.quarter, buTarget);
         var buHeader = buTarget !== 'All' ? (' (' + buTarget + ' BU)') : '';
         var outQ = '### 💵 ' + qData.period + ' Revenue Report' + buHeader + '\n\n' +
           '- **Total ' + qData.period + ' Revenue:** `' + fmtUSD(qData.totalRevenue) + '`\n' +
-          '- **Nitor Business Unit:** `' + fmtUSD(qData.buBreakdown.Nitor) + '`\n' +
-          '- **Ascendion Business Unit:** `' + fmtUSD(qData.buBreakdown.Ascendion) + '`\n' +
-          '- **UXReactor Core:** `' + fmtUSD(qData.buBreakdown.UXReactor) + '`\n\n' +
-          '#### Monthly Progression in ' + qData.period + ':\n\n' +
-          '| Month | Revenue | Active Projects |\n' +
-          '| :--- | :--- | :--- |\n';
-
+          '- **Nitor BU:** `' + fmtUSD(qData.buBreakdown.Nitor) + '` · **Ascendion BU:** `' + fmtUSD(qData.buBreakdown.Ascendion) + '` · **UXReactor:** `' + fmtUSD(qData.buBreakdown.UXReactor) + '`\n\n' +
+          '#### Monthly Progression in ' + qData.period + ':\n\n| Month | Revenue | Active Projects |\n| :--- | :--- | :--- |\n';
         qData.monthlyBreakdown.forEach(function(m){
-          outQ += '| **' + m.monthName + ' ' + m.year + '** | `' + fmtUSD(m.totalRevenue) + '` | ' + m.projects.length + ' active projects |\n';
+          outQ += '| **' + m.monthName + ' ' + m.year + '** | `' + fmtUSD(m.totalRevenue) + '` | ' + m.projects.length + ' active |\n';
         });
-
         if (qData.projects.length > 0) {
-          outQ += '\n#### Top Revenue Generating Projects in ' + qData.period + ' (' + qData.projects.length + ' Total):\n\n' +
-            '| Project | BU | Billing | Total Quarter Rev | Lead |\n' +
-            '| :--- | :--- | :--- | :--- | :--- |\n';
-          qData.projects.slice(0, 8).forEach(function(p){
+          outQ += '\n#### Top Projects in ' + qData.period + ' (' + qData.projects.length + ' Total):\n\n| Project | BU | Billing | Quarter Rev | Lead |\n| :--- | :--- | :--- | :--- | :--- |\n';
+          qData.projects.slice(0, 10).forEach(function(p){
             outQ += '| [' + p.name + '](javascript:window.navigateToProject(\'' + p.name.replace(/'/g, "\\'") + '\')) | ' + p.bu + ' | ' + p.billing + ' | **' + fmtUSD(p.totalRevenue) + '** | ' + (p.owner || '-') + ' |\n';
           });
         }
-
         return { text: outQ, context: { lastTopic: 'revenue', lastQuarter: qData.period, lastBU: buTarget } };
       }
 
-      // 3B. Full Year Revenue
       if (tf.isYearOnly) {
         var yData = computeYearRevenue(tf.year, buTarget);
         var buYearHeader = buTarget !== 'All' ? (' (' + buTarget + ' BU)') : '';
         var outY = '### 📊 ' + yData.period + ' Annual Revenue' + buYearHeader + '\n\n' +
           '- **Total Annual Revenue (' + tf.year + '):** `' + fmtUSD(yData.totalRevenue) + '`\n' +
-          '- **Nitor Business Unit:** `' + fmtUSD(yData.buBreakdown.Nitor) + '`\n' +
-          '- **Ascendion Business Unit:** `' + fmtUSD(yData.buBreakdown.Ascendion) + '`\n' +
-          '- **UXReactor Core:** `' + fmtUSD(yData.buBreakdown.UXReactor) + '`\n\n' +
-          '#### Quarterly Breakdown for ' + tf.year + ':\n\n' +
-          '| Quarter | Revenue | Nitor BU | Ascendion BU |\n' +
-          '| :--- | :--- | :--- | :--- |\n';
-
+          '- **Nitor BU:** `' + fmtUSD(yData.buBreakdown.Nitor) + '` · **Ascendion BU:** `' + fmtUSD(yData.buBreakdown.Ascendion) + '` · **UXReactor:** `' + fmtUSD(yData.buBreakdown.UXReactor) + '`\n\n' +
+          '| Quarter | Revenue | Nitor BU | Ascendion BU |\n| :--- | :--- | :--- | :--- |\n';
         yData.quarterlyBreakdown.forEach(function(qb){
           outY += '| **' + qb.period + '** | `' + fmtUSD(qb.totalRevenue) + '` | ' + fmtUSD(qb.buBreakdown.Nitor) + ' | ' + fmtUSD(qb.buBreakdown.Ascendion) + ' |\n';
         });
-
         if (yData.projects.length > 0) {
-          outY += '\n#### Top 10 Revenue Projects across ' + tf.year + ':\n\n' +
-            '| Project | BU | Billing | Full Year Rev | Owner |\n' +
-            '| :--- | :--- | :--- | :--- | :--- |\n';
+          outY += '\n#### Top 10 Revenue Projects across ' + tf.year + ':\n\n| Project | BU | Billing | Full Year Rev | Owner |\n| :--- | :--- | :--- | :--- | :--- |\n';
           yData.projects.slice(0, 10).forEach(function(p){
             outY += '| [' + p.name + '](javascript:window.navigateToProject(\'' + p.name.replace(/'/g, "\\'") + '\')) | ' + p.bu + ' | ' + p.billing + ' | **' + fmtUSD(p.totalRevenue) + '** | ' + (p.owner || '-') + ' |\n';
           });
         }
-
         return { text: outY, context: { lastTopic: 'revenue', lastYear: tf.year, lastBU: buTarget } };
       }
 
-      // 3C. Specific Month Revenue
-      var targetMIdx = tf.monthIdx !== null ? tf.monthIdx : 5;
-      var targetYr = tf.year || 2026;
+      var targetMIdx = tf.monthIdx !== null ? tf.monthIdx : now.getMonth();
+      var targetYr = tf.year || now.getFullYear();
       var monthData = computeMonthRevenue(targetYr, targetMIdx, buTarget);
-
       var buMonthHeader = buTarget !== 'All' ? (' (' + buTarget + ' BU)') : '';
-      var outM = '### 💵 ' + monthData.period + ' Monthly Revenue' + buMonthHeader + '\n\n';
-
-      if (buTarget === 'Nitor') {
-        outM += '**Total Nitor Monthly Revenue in ' + monthData.period + ':** `' + fmtUSD(monthData.buBreakdown.Nitor) + '`\n\n';
-      } else if (buTarget === 'Ascendion') {
-        outM += '**Total Ascendion Monthly Revenue in ' + monthData.period + ':** `' + fmtUSD(monthData.buBreakdown.Ascendion) + '`\n\n';
-      } else {
-        outM += '- **Total Portfolio Revenue:** `' + fmtUSD(monthData.totalRevenue) + '`\n' +
-                '- **Nitor BU:** `' + fmtUSD(monthData.buBreakdown.Nitor) + '`\n' +
-                '- **Ascendion BU:** `' + fmtUSD(monthData.buBreakdown.Ascendion) + '`\n' +
-                '- **UXReactor Core:** `' + fmtUSD(monthData.buBreakdown.UXReactor) + '`\n\n';
-      }
-
+      var outM = '### 💵 ' + monthData.period + ' Monthly Revenue' + buMonthHeader + '\n\n' +
+        '- **Total Revenue:** `' + fmtUSD(monthData.totalRevenue) + '`\n' +
+        '- **Nitor BU:** `' + fmtUSD(monthData.buBreakdown.Nitor) + '` · **Ascendion BU:** `' + fmtUSD(monthData.buBreakdown.Ascendion) + '` · **UXReactor:** `' + fmtUSD(monthData.buBreakdown.UXReactor) + '`\n\n';
       if (monthData.projects.length > 0) {
-        outM += '#### Active Projects in ' + monthData.period + ' (' + monthData.projects.length + '):\n\n' +
-                '| Project | BU | Billed Type | Monthly Revenue | Lead |\n' +
-                '| :--- | :--- | :--- | :--- | :--- |\n';
+        outM += '#### Active Projects in ' + monthData.period + ' (' + monthData.projects.length + '):\n\n| Project | BU | Billing | Monthly Revenue | Lead |\n| :--- | :--- | :--- | :--- | :--- |\n';
         monthData.projects.forEach(function(proj){
           outM += '| [' + proj.name + '](javascript:window.navigateToProject(\'' + proj.name.replace(/'/g, "\\'") + '\')) | ' + proj.bu + ' | ' + proj.billing + ' | **' + fmtUSD(proj.monthlyRevenue) + '** | ' + proj.owner + ' |\n';
         });
       }
-
       if (monthData.contributors.length > 0) {
-        outM += '\n#### Top Revenue Contributors in ' + monthData.period + ':\n\n' +
-                '| Team Member | Project | Rate | Alloc | Working Days | Monthly Rev |\n' +
-                '| :--- | :--- | :--- | :--- | :--- | :--- |\n';
-        monthData.contributors.slice(0, 7).forEach(function(c){
-          outM += '| [' + c.name + '](javascript:window.navigateToResource(\'' + c.name.replace(/'/g, "\\'") + '\')) | ' + c.project + ' | $' + c.hourlyRate + '/hr | ' + c.alloc + '% | ' + c.workingDays + ' days | **' + fmtUSD(c.monthlyRevenue) + '** |\n';
+        outM += '\n#### Top Revenue Contributors in ' + monthData.period + ':\n\n| Team Member | Project | Rate | Alloc | Working Days | Monthly Rev |\n| :--- | :--- | :--- | :--- | :--- | :--- |\n';
+        monthData.contributors.slice(0, 10).forEach(function(c){
+          outM += '| [' + c.name + '](javascript:window.navigateToResource(\'' + c.name.replace(/'/g, "\\'") + '\')) | ' + c.project + ' | $' + c.hourlyRate + '/hr | ' + c.alloc + '% | ' + c.workingDays + ' | **' + fmtUSD(c.monthlyRevenue) + '** |\n';
         });
       }
-
       return { text: outM, context: { lastTopic: 'revenue', lastMonth: monthData.period, lastBU: buTarget } };
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // ROUTE 4: TEAM AVAILABILITY & CAPACITY
+    // ROUTE 6: TEAM AVAILABILITY & OVERALLOCATION
     // ─────────────────────────────────────────────────────────────────────────
-    var isAvailabilityQuery = /(who is available|who are available|available today|free today|bench|who is free|capacity free|available capacity|overloaded|over allocated|overallocation|over 100%|>100%|burnout)/i.test(q);
-
+    var isAvailabilityQuery = /(who is available|who are available|available today|free today|who is free|capacity free|available capacity|overloaded|over allocated|overallocation|over 100%|>100%|burnout)/i.test(q);
     if (isAvailabilityQuery) {
       var allSnap = getAvailabilitySnapshot();
-
-      // 4A. Overloaded resources
       if (/(overload|overloaded|over allocated|overallocation|over 100%|>100%|burnout)/i.test(q)) {
-        var overloaded = allSnap.filter(function(x){ return x.allocated > 100; });
-        overloaded.sort(function(a, b){ return b.allocated - a.allocated; });
-
-        var outOver = '### ⚠️ Overallocated Team Members (>100% Capacity)\n\n' +
-          '| Resource | Expertise | Allocation | Projects Involved | Location |\n' +
-          '| :--- | :--- | :--- | :--- | :--- |\n';
-        overloaded.forEach(function(r){
-          var pList = r.projects.map(function(p){ return p.project + ' (' + p.allocation + '%)'; }).join(', ');
-          outOver += '| [' + r.name + '](javascript:window.navigateToResource(\'' + r.name.replace(/'/g, "\\'") + '\')) | ' + r.expertise + ' | **' + r.allocated + '% (Over)** | ' + pList + ' | ' + r.location + ' |\n';
-        });
+        var overloaded = allSnap.filter(function(x){ return x.allocated > 100 && x.status !== 'Exited'; }).sort(function(a, b){ return b.allocated - a.allocated; });
+        var outOver = '### ⚠️ Overallocated Team Members (>100% SOW Allocation)\n\n';
+        if (overloaded.length) {
+          outOver += '| Resource | Expertise | Allocation | Projects | Location |\n| :--- | :--- | :--- | :--- | :--- |\n';
+          overloaded.forEach(function(r){
+            var pList = r.projects.filter(function(p){ return String(p.type||'').toLowerCase() === 'sow'; }).map(function(p){ return p.project + ' (' + p.allocation + '%)'; }).join(', ');
+            outOver += '| [' + r.name + '](javascript:window.navigateToResource(\'' + r.name.replace(/'/g, "\\'") + '\')) | ' + r.expertise + ' | **' + r.allocated + '%** | ' + pList + ' | ' + r.location + ' |\n';
+          });
+        } else {
+          outOver += '_No resources are currently allocated above 100% SOW capacity._';
+        }
         return { text: outOver, context: { lastTopic: 'overallocated' } };
       }
 
-      // 4B. Available / Bench resources
-      var freeResources = allSnap.filter(function(x){ return x.available >= 50 && x.status !== 'Exited'; });
-      freeResources.sort(function(a, b){ return b.available - a.available; });
-
-      var outAvail = '### 👥 Team Availability (Live Available Capacity ≥50%)\n\n' +
-        '| Resource | Expertise | Level | Available Capacity | Location |\n' +
-        '| :--- | :--- | :--- | :--- | :--- |\n';
-      freeResources.slice(0, 10).forEach(function(res){
-        outAvail += '| [' + res.name + '](javascript:window.navigateToResource(\'' + res.name.replace(/'/g, "\\'") + '\')) | ' + res.expertise + ' | ' + res.level + ' | **' + res.available + '% Free** | ' + res.location + ' |\n';
+      var bwFreeRes = computeBandwidthWithFilters({ engType: 'sow', threshold: { type: 'min', threshold: 50, label: '>=50% Free' }, expertise: expTarget, location: locTarget });
+      var outAvail = '### 👥 Team Availability (' + bwFreeRes.period + ' · ≥50% SOW Free)\n\n' +
+        '| Resource | Expertise | Level | Free Capacity | Location |\n| :--- | :--- | :--- | :--- | :--- |\n';
+      bwFreeRes.resources.forEach(function(res){
+        outAvail += '| [' + res.emp + '](javascript:window.navigateToBandwidth(\'' + res.emp.replace(/'/g, "\\'") + '\')) | ' + res.expertise + ' | ' + res.level + ' | **' + Math.round(res.bwFree * 100) + '% Free** | ' + res.location + ' |\n';
       });
-
       return { text: outAvail, context: { lastTopic: 'availability' } };
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // ROUTE 5: RESOURCE MENU & EMPLOYEE DIRECTORY
+    // ROUTE 7: RESOURCE DIRECTORY FILTERS & SPECIFIC RESOURCE / PROJECT PROFILES
     // ─────────────────────────────────────────────────────────────────────────
-    var matchedRes = findBestResource(q);
-
-    // 5A. Role / Expertise / Designation / Location filter on Resource Directory
-    if (/(architect|architects|manager|managers|director|directors|principal|principals|lead|leads|researcher|researchers|strategy|designer|designers|operations)/i.test(q) && !matchedRes) {
-      var roleMatch = q.match(/(architect|manager|director|principal|lead|researcher|strategy|designer|operations)/i);
-      var roleWord = roleMatch ? roleMatch[1].toLowerCase() : '';
-      var matchingRes = R.filter(function(r){
-        var exp = (r.expertise || '').toLowerCase();
-        var lvl = (r.level || '').toLowerCase();
-        var des = (r.designation || '').toLowerCase();
-        return exp.includes(roleWord) || lvl.includes(roleWord) || des.includes(roleWord);
-      });
-
-      if (matchingRes.length > 0) {
-        var outRole = '### 👥 Resource Directory — ' + roleWord.toUpperCase() + ' (' + matchingRes.length + ' Total)\n\n' +
-          '| Resource | Role & Expertise | Level | Location | Status |\n' +
-          '| :--- | :--- | :--- | :--- | :--- |\n';
-        matchingRes.forEach(function(res){
-          outRole += '| [' + res.name + '](javascript:window.navigateToResource(\'' + res.name.replace(/'/g, "\\'") + '\')) | ' + (res.expertise || '-') + ' | ' + (res.level || '-') + ' | ' + (res.location || '-') + ' | ' + (res.status || 'Active') + ' |\n';
+    // 7A. Billable / Non-Billable / SG&A / FTE / Contract / Role / Location filters
+    if (!matchedRes && !matchedProj) {
+      if (/\b(non[- ]?billable|sg\s*&?\s*a|sga|billable\s+resources|contractors?|fte)\b/i.test(q)) {
+        var activeOnly = R.filter(function(r){ var d = parseDate(r.doe); return !d || d >= todayMid; });
+        var listCat = activeOnly;
+        var titleCat = 'Active Resources';
+        if (/\bnon[- ]?billable\b/i.test(q)) {
+          listCat = activeOnly.filter(function(r){ return String(r.billable || '').toLowerCase() !== 'billable'; });
+          titleCat = 'Non-Billable & SG&A Active Resources';
+        } else if (/\bsg\s*&?\s*a|sga\b/i.test(q)) {
+          listCat = activeOnly.filter(function(r){ return /sg\s*&?\s*a/i.test(String(r.billable || '')); });
+          titleCat = 'SG&A Resources';
+        } else if (/\bbillable\b/i.test(q)) {
+          listCat = activeOnly.filter(function(r){ return String(r.billable || '').toLowerCase() === 'billable'; });
+          titleCat = 'Active Billable Resources';
+        } else if (/\bcontractor/i.test(q)) {
+          listCat = activeOnly.filter(function(r){ return /contract/i.test(String(r.empType || '')); });
+          titleCat = 'Active Contractors';
+        } else if (/\bfte\b/i.test(q)) {
+          listCat = activeOnly.filter(function(r){ return String(r.empType || '').toUpperCase() === 'FTE'; });
+          titleCat = 'Active FTE Resources';
+        }
+        var outCat = '### 👥 ' + titleCat + ' (' + listCat.length + ' Total)\n\n| Resource | BU | Emp Type | Expertise | Level | Location | Billable |\n| :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n';
+        listCat.forEach(function(r){
+          outCat += '| [' + r.name + '](javascript:window.navigateToResource(\'' + r.name.replace(/'/g, "\\'") + '\')) | ' + (r.department || r.designation || '-') + ' | ' + (r.empType || 'FTE') + ' | ' + (r.expertise || '-') + ' | ' + (r.level || '-') + ' | ' + (r.location || '-') + ' | ' + (r.billable || '-') + ' |\n';
         });
-        return { text: outRole, context: { lastTopic: 'resources' } };
+        return { text: outCat, context: { lastTopic: 'resources' } };
       }
-    }
 
-    if (/(india|usa|colombia|mexico|remotely|location|office|where is|who are in)/i.test(q) && !matchedRes && !findBestProject(q)) {
-      var locMatch = q.match(/(india|usa|colombia|mexico)/i);
-      if (locMatch) {
-        var locWord = locMatch[1];
-        var inLoc = R.filter(function(r){ return (r.location || '').toLowerCase().includes(locWord.toLowerCase()); });
-        var outLoc = '### 📍 Resource Directory — Located in ' + locWord.toUpperCase() + ' (' + inLoc.length + ' Total)\n\n' +
-          '| Resource | Expertise | Level | Status | Email |\n' +
-          '| :--- | :--- | :--- | :--- | :--- |\n';
+      if (/(architect|architects|manager|managers|director|directors|principal|principals|lead|leads|researcher|researchers|strategy|designer|designers|operations|accessibility|\bba\b|business analyst|engineer)/i.test(q)) {
+        var roleMatch = q.match(/(architect|manager|director|principal|lead|researcher|strategy|designer|operations|accessibility|business analyst|analyst|engineer)/i);
+        var roleWord = roleMatch ? roleMatch[1].toLowerCase() : '';
+        var matchingRes = R.filter(function(r){
+          var exp = (r.expertise || '').toLowerCase();
+          var lvl = (r.level || '').toLowerCase();
+          var des = (r.designation || '').toLowerCase();
+          return exp.includes(roleWord) || lvl.includes(roleWord) || des.includes(roleWord);
+        });
+        if (matchingRes.length > 0) {
+          var outRole = '### 👥 Resource Directory — ' + roleWord.toUpperCase() + ' (' + matchingRes.length + ' Total)\n\n| Resource | Expertise | Level | Location | BU | Status |\n| :--- | :--- | :--- | :--- | :--- | :--- |\n';
+          matchingRes.forEach(function(res){
+            var dEx = parseDate(res.doe);
+            var st = (dEx && dEx < todayMid) ? 'Exited' : (isOnLeaveOn(res, todayMid) ? 'On Leave' : 'Active');
+            outRole += '| [' + res.name + '](javascript:window.navigateToResource(\'' + res.name.replace(/'/g, "\\'") + '\')) | ' + (res.expertise || '-') + ' | ' + (res.level || '-') + ' | ' + (res.location || '-') + ' | ' + (res.department || res.designation || '-') + ' | ' + st + ' |\n';
+          });
+          return { text: outRole, context: { lastTopic: 'resources' } };
+        }
+      }
+
+      if (locTarget && /(india|usa|colombia|mexico|uk|poland|romania|location|office|where is|who are in|based in)/i.test(q)) {
+        var inLoc = R.filter(function(r){ return (r.location || '').toLowerCase().includes(locTarget.toLowerCase()); });
+        var outLoc = '### 📍 Resource Directory — ' + locTarget.toUpperCase() + ' (' + inLoc.length + ' Total)\n\n| Resource | Expertise | Level | BU | Status | Email |\n| :--- | :--- | :--- | :--- | :--- | :--- |\n';
         inLoc.forEach(function(res){
-          outLoc += '| [' + res.name + '](javascript:window.navigateToResource(\'' + res.name.replace(/'/g, "\\'") + '\')) | ' + (res.expertise || '-') + ' | ' + (res.level || '-') + ' | ' + (res.status || 'Active') + ' | ' + (res.email || '-') + ' |\n';
+          var dEx = parseDate(res.doe);
+          var st = (dEx && dEx < todayMid) ? 'Exited' : (isOnLeaveOn(res, todayMid) ? 'On Leave' : 'Active');
+          outLoc += '| [' + res.name + '](javascript:window.navigateToResource(\'' + res.name.replace(/'/g, "\\'") + '\')) | ' + (res.expertise || '-') + ' | ' + (res.level || '-') + ' | ' + (res.department || res.designation || '-') + ' | ' + st + ' | ' + (res.email || '-') + ' |\n';
         });
-        return { text: outLoc, context: { lastTopic: 'resources', lastLocation: locWord } };
+        return { text: outLoc, context: { lastTopic: 'resources', lastLocation: locTarget } };
+      }
+
+      // Billing / BU Project Lists
+      if (/(fixed price|fixed projects|time and material|t&m projects|fixed billing|internal projects)/i.test(q) || (buTarget !== 'All' && /\bprojects?\b/i.test(q))) {
+        var isFixedQ = /\bfixed\b/i.test(q);
+        var isTmq = /(time|t&m|material)/i.test(q);
+        var isIntProj = /\binternal\b/i.test(q);
+        var matchingProjs = [];
+        for (var pkB in P) {
+          var pb = P[pkB] || {};
+          if (buTarget !== 'All' && getProjectBU(pb).toLowerCase() !== buTarget.toLowerCase()) continue;
+          var bt = (pb.billing || pb.billedType || '').toLowerCase();
+          if (isFixedQ && !bt.includes('fixed')) continue;
+          if (isTmq && !(bt.includes('time') || bt.includes('t&m') || bt.includes('material'))) continue;
+          if (isIntProj && !bt.includes('internal')) continue;
+          matchingProjs.push({ name: pkB, project: pb });
+        }
+        var hdrList = (buTarget !== 'All' ? (buTarget + ' ') : '') + (isFixedQ ? 'Fixed Price ' : isTmq ? 'Time & Material ' : isIntProj ? 'Internal ' : '') + 'Projects (' + matchingProjs.length + ' Total)';
+        var outBill = '### 📑 ' + hdrList + '\n\n| Project | BU | Billing | Start Date | End Date | Owner |\n| :--- | :--- | :--- | :--- | :--- | :--- |\n';
+        matchingProjs.forEach(function(item){
+          outBill += '| [' + item.name + '](javascript:window.navigateToProject(\'' + item.name.replace(/'/g, "\\'") + '\')) | ' + getProjectBU(item.project) + ' | ' + (item.project.billing || '-') + ' | ' + formatDate(item.project.start) + ' | ' + formatDate(item.project.end) + ' | ' + (item.project.owner || '-') + ' |\n';
+        });
+        return { text: outBill, context: { lastTopic: 'projects' } };
       }
     }
 
-    // 5B. Specific Resource Profile
-    var matchedProj = findBestProject(q);
-
+    // 7B. Specific Resource Full Profile
     if (matchedRes && (!matchedProj || matchedRes.score >= matchedProj.score)) {
       var r = matchedRes.resource;
-      var snapList = getAvailabilitySnapshot();
-      var rSnap = snapList.find(function(x){ return x.name.toLowerCase() === r.name.toLowerCase(); }) || { allocated: 0, available: 100, projects: [], status: r.status || 'Active' };
-
-      var projAssigned = rSnap.projects.length > 0
-        ? rSnap.projects.map(function(ap){ return '- [' + ap.project + '](javascript:window.navigateToProject(\'' + ap.project.replace(/'/g, "\\'") + '\')) — ' + ap.role + ' (' + ap.allocation + '%)'; }).join('\n')
-        : '_No active project allocations._';
-
-      var rateDisplay = (r.billRate && String(r.billRate).trim() !== '' && !isNaN(parseFloat(r.billRate)) && parseFloat(r.billRate) > 0)
-        ? ('$' + r.billRate + '/hr')
-        : 'Not Specified';
+      var allEngs = getAllEngagementsForResource(r.name, P);
+      var activeTodayEngs = allEngs.filter(function(eg){
+        var es = parseDate(eg.start), ee = parseDate(eg.end);
+        return (!es || es <= todayMid) && (!ee || ee >= todayMid);
+      });
+      var sowUsedToday = activeTodayEngs.filter(function(eg){ return eg.type.toLowerCase() === 'sow'; }).reduce(function(s, eg){ return s + eg.alloc; }, 0);
+      var intUsedToday = activeTodayEngs.filter(function(eg){ return eg.type.toLowerCase() !== 'sow'; }).reduce(function(s, eg){ return s + eg.alloc; }, 0);
+      var sowFreeToday = Math.max(0, 100 - Math.min(100, sowUsedToday));
+      var doeR = parseDate(r.doe);
+      var dojR = parseDate(r.doj);
+      var lrR = getLeaveInfoSafe(r);
+      var onLeaveR = isOnLeaveOn(r, todayMid);
+      var statusBadge = (doeR && doeR < todayMid) ? ('Exited (' + formatDate(doeR) + ')') : (onLeaveR ? (lrR.type + ' (' + formatDate(lrR.start) + ' → ' + (lrR.hasEnd ? formatDate(lrR.end) : 'TBD') + ')') : (dojR && dojR > todayMid ? ('Joining ' + formatDate(dojR)) : 'Active'));
 
       var outR = '### 👤 Resource Profile: [' + r.name + '](javascript:window.navigateToResource(\'' + r.name.replace(/'/g, "\\'") + '\'))\n\n' +
-        '- **Role & Expertise:** ' + (r.expertise || 'Experience Designer') + ' (' + (r.level || 'L1') + ')\n' +
-        '- **Location:** ' + (r.location || 'India') + ' · **Status:** ' + (rSnap.status || r.status || 'Active') + '\n' +
-        '- **Current Allocation:** `' + rSnap.allocated + '%` · **Available Bandwidth:** `' + rSnap.available + '% Free`\n' +
-        '- **Email:** [' + (r.email || '-') + '](mailto:' + (r.email || '') + ')\n' +
-        '- **Hourly Billing Rate:** `' + rateDisplay + '`\n\n' +
-        '#### Active Projects:\n' + projAssigned + '\n\n' +
-        '👉 [Open in Bandwidth Matrix](javascript:window.navigateToBandwidth(\'' + r.name.replace(/'/g, "\\'") + '\')) · [Open Resource Profile](javascript:window.navigateToResource(\'' + r.name.replace(/'/g, "\\'") + '\'))';
+        '- **Status:** `' + statusBadge + '` · **Billable:** `' + (r.billable || 'Billable') + '` · **Emp Type:** ' + (r.empType || 'FTE') + '\n' +
+        '- **Business Unit:** ' + (r.department || r.designation || '-') + ' · **Role & Expertise:** ' + (r.expertise || '-') + ' (' + (r.level || '-') + ')\n' +
+        '- **Location:** ' + (r.location || '-') + ' · **GCI ID:** `' + (r.gciId || '-') + '`\n' +
+        '- **DOJ:** `' + formatDate(r.doj) + '` · **DOE:** `' + (r.doe ? formatDate(r.doe) : '-') + '`\n' +
+        '- **Live Bandwidth Today:** `' + sowFreeToday + '% Free SOW` (`' + sowUsedToday + '% SOW`, `' + intUsedToday + '% Internal`)\n' +
+        '- **Email:** [' + (r.email || '-') + '](mailto:' + (r.email || '') + ') · **Pay Rate:** `' + formatRateStr(r.billRate) + '`\n';
+
+      if (r.benchStart || r.benchLwd || r.benchPeriod) {
+        outR += '- **Bench:** Start `' + (r.benchStart ? formatDate(r.benchStart) : '-') + '`, TLWD `' + (r.benchLwd ? formatDate(r.benchLwd) : '-') + '` ' + (r.benchPeriod ? '(' + r.benchPeriod + ')' : '') + '\n';
+      }
+      var bwNoteR = (typeof window.getBwStatusNote === 'function') ? window.getBwStatusNote(r.name) : null;
+      if (bwNoteR && (bwNoteR.activity || bwNoteR.workingWith)) {
+        outR += '- **Current Working Status:** ' + (bwNoteR.workingWith ? ('With **' + bwNoteR.workingWith + '** — ') : '') + (bwNoteR.activity || '') + '\n';
+      }
+
+      if (allEngs.length) {
+        outR += '\n#### Project Engagements (' + allEngs.length + '):\n\n| Project | Type | Alloc | Bill Rate | Dates |\n| :--- | :--- | :--- | :--- | :--- |\n';
+        allEngs.forEach(function(eg){
+          outR += '| [' + eg.project + '](javascript:window.navigateToProject(\'' + eg.project.replace(/'/g, "\\'") + '\')) | ' + eg.type + ' | ' + eg.alloc + '% | ' + formatRateStr(eg.billRate) + ' | ' + formatDate(eg.start) + ' → ' + (eg.end ? formatDate(eg.end) : 'Ongoing') + ' |\n';
+        });
+      } else {
+        outR += '\n_No project engagements mapped._\n';
+      }
+      outR += '\n👉 [Open in Bandwidth Matrix](javascript:window.navigateToBandwidth(\'' + r.name.replace(/'/g, "\\'") + '\')) · [Open Resource Profile](javascript:window.navigateToResource(\'' + r.name.replace(/'/g, "\\'") + '\'))';
 
       return { text: outR, context: { lastResource: r.name, lastTopic: 'resource' } };
     }
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // ROUTE 6: PROJECT MENU & PROJECT DIRECTORY
-    // ─────────────────────────────────────────────────────────────────────────
-    // 6A. Specific Project Details
+    // 7C. Specific Project Full Profile
     if (matchedProj) {
       var pName = matchedProj.name;
       var proj = matchedProj.project;
-      var startDate = formatDate(proj.start);
-      var endDate = formatDate(proj.end);
-      var engagements = proj.engagements || [];
+      var engagements = (proj.engagements || []).filter(function(e){ return e && !e.open; });
+      var openRolesP = (proj.engagements || []).filter(function(e){ return e && e.open; });
       var statusObj = getComputedProjectStatus(proj);
-
-      var teamStr = engagements.length > 0
-        ? engagements.map(function(e){
-            var rateVal = String(e.billRate || '').trim();
-            var rateStr = (rateVal && rateVal !== '-' && !isNaN(parseFloat(rateVal)) && parseFloat(rateVal) > 0)
-              ? (', $' + rateVal + '/hr')
-              : '';
-            var roleStr = e.expertise ? (' · ' + e.expertise) : '';
-            var datesStr = (e.start || e.end) ? (' [' + formatDate(e.start) + ' to ' + formatDate(e.end) + ']') : '';
-            return '- [' + e.name + '](javascript:window.navigateToResource(\'' + e.name.replace(/'/g, "\\'") + '\')) (' + (e.alloc || 100) + '%' + rateStr + roleStr + datesStr + ')';
-          }).join('\n')
-        : '_No team assigned yet._';
 
       var outP = '### 📁 Project: [' + pName + '](javascript:window.navigateToProject(\'' + pName.replace(/'/g, "\\'") + '\'))\n\n' +
         '- **Status:** `' + statusObj.label + '`' + statusObj.note + '\n' +
-        '- **Kickoff / Start Date:** `' + startDate + '`\n' +
-        '- **Estimated End Date:** `' + endDate + '`\n' +
+        '- **Kickoff / Start Date:** `' + formatDate(proj.start) + '` · **End Date:** `' + formatDate(proj.end) + '`\n' +
         '- **Business Unit:** ' + getProjectBU(proj) + ' · **Billing:** ' + (proj.billing || proj.billedType || 'Time & Material') + '\n' +
-        '- **Project Lead / Owner:** ' + (proj.owner || '-') + '\n\n' +
-        '#### Assigned Team & Allocations:\n' + teamStr;
+        '- **Owner / Lead:** ' + (proj.owner || '-') + (proj.days ? (' · **Planned Days:** `' + proj.days + '`') : '') + '\n\n';
 
+      if (engagements.length) {
+        outP += '#### Assigned Team & Bill Rates (' + engagements.length + '):\n\n| Member | Type | Alloc | Bill Rate | Expertise | Dates |\n| :--- | :--- | :--- | :--- | :--- | :--- |\n';
+        engagements.forEach(function(e){
+          outP += '| [' + e.name + '](javascript:window.navigateToResource(\'' + e.name.replace(/'/g, "\\'") + '\')) | ' + (e.type || 'Internal') + ' | ' + (e.alloc || 100) + '% | ' + formatRateStr(e.billRate) + ' | ' + (e.expertise || '-') + ' | ' + formatDate(e.start || proj.start) + ' → ' + (e.end || proj.end ? formatDate(e.end || proj.end) : 'Ongoing') + ' |\n';
+        });
+      } else {
+        outP += '_No team assigned yet._\n';
+      }
+      if (openRolesP.length) {
+        outP += '\n#### Open Roles (' + openRolesP.length + '):\n';
+        openRolesP.forEach(function(oe){
+          outP += '- `' + (oe.roleTitle || oe.expertise || 'Open Role') + '` (' + (oe.type || 'SOW') + ', ' + (oe.alloc || 100) + '%, ' + formatRateStr(oe.billRate) + ')\n';
+        });
+      }
       return { text: outP, context: { lastProject: pName, lastTopic: 'project' } };
     }
 
-    // 6B. Project Lists (Ending soon / Kickoffs / Fixed vs T&M)
-    var isEndQuery = /(end|ending|finish|completing|conclude|close|deadline|soon)/i.test(q);
-    if (isEndQuery && /(what|which|list|show|all|any|project|projects)/i.test(q)) {
-      var upcomingEnds = [];
-      for (var pName3 in P) {
-        var p3 = P[pName3];
-        var eObj = parseDate(p3.end);
-        var sObj3 = parseDate(p3.start);
-        if (eObj) {
-          var diffEnd3 = daysBetween(now, eObj);
-          var diffStart3 = sObj3 ? daysBetween(now, sObj3) : -1;
-          if (diffEnd3 >= 0 && diffStart3 <= 0) {
-            upcomingEnds.push({ name: pName3, project: p3, endDate: eObj, diff: diffEnd3 });
-          }
-        }
-      }
-      upcomingEnds.sort(function(a, b){ return a.endDate - b.endDate; });
-      var soonEnds = upcomingEnds.slice(0, 7);
-
-      var outEnds = '### ⏳ Projects Ending Soonest (Project Directory)\n\n' +
-        '| Project | End Date | Remaining Days | Owner |\n' +
-        '| :--- | :--- | :--- | :--- |\n';
-      soonEnds.forEach(function(item){
-        var timing = item.diff > 0 ? item.diff + ' days left' : 'Today';
-        outEnds += '| [' + item.name + '](javascript:window.navigateToProject(\'' + item.name.replace(/'/g, "\\'") + '\')) | ' + formatDate(item.endDate) + ' | **' + timing + '** | ' + (item.project.owner || '-') + ' |\n';
-      });
-
-      return { text: outEnds, context: { lastTopic: 'endings' } };
-    }
-
-    var isKickoffQuery = /(when|start|kickoff|kicckoff|kickof|launch|begin|new project|upcoming project)/i.test(q);
-    if (isKickoffQuery && /(what|which|list|show|all|any|projects)/i.test(q)) {
-      var upcomingStarts = [];
-      for (var pName2 in P) {
-        var p2 = P[pName2];
-        var sObj = parseDate(p2.start);
-        if (sObj) {
-          var diffStart = daysBetween(now, sObj);
-          if (diffStart >= 0) {
-            upcomingStarts.push({ name: pName2, project: p2, startDate: sObj, diff: diffStart });
-          }
-        }
-      }
-      upcomingStarts.sort(function(a, b){ return a.startDate - b.startDate; });
-      var futureStarts = upcomingStarts.slice(0, 6);
-
-      var outStarts = '### 🚀 Upcoming Project Kickoffs (Project Directory)\n\n' +
-        '| Project | Start Date | Timing | Owner |\n' +
-        '| :--- | :--- | :--- | :--- |\n';
-      futureStarts.forEach(function(item){
-        var timing = item.diff > 0 ? 'In ' + item.diff + ' days' : 'Today';
-        outStarts += '| [' + item.name + '](javascript:window.navigateToProject(\'' + item.name.replace(/'/g, "\\'") + '\')) | ' + formatDate(item.startDate) + ' | ' + timing + ' | ' + (item.project.owner || '-') + ' |\n';
-      });
-
-      return { text: outStarts, context: { lastTopic: 'kickoffs' } };
-    }
-
-    if (/(fixed price|fixed projects|time and material|t&m projects|fixed billing)/i.test(q)) {
-      var isFixedQ = /(fixed)/i.test(q);
-      var billLabel = isFixedQ ? 'Fixed' : 'Time & Material';
-      var matchingBilling = [];
-      for (var pNameBill in P) {
-        var pB = P[pNameBill];
-        var billType = (pB.billing || pB.billedType || '').toLowerCase();
-        if (isFixedQ && billType.includes('fixed')) matchingBilling.push({ name: pNameBill, project: pB });
-        else if (!isFixedQ && (billType.includes('time') || billType.includes('t&m') || billType.includes('material'))) matchingBilling.push({ name: pNameBill, project: pB });
-      }
-
-      var outBill = '### 📑 ' + billLabel + ' Projects (' + matchingBilling.length + ' Total)\n\n' +
-        '| Project | BU | Start Date | End Date | Owner |\n' +
-        '| :--- | :--- | :--- | :--- | :--- |\n';
-      matchingBilling.forEach(function(item){
-        outBill += '| [' + item.name + '](javascript:window.navigateToProject(\'' + item.name.replace(/'/g, "\\'") + '\')) | ' + getProjectBU(item.project) + ' | ' + formatDate(item.project.start) + ' | ' + formatDate(item.project.end) + ' | ' + (item.project.owner || '-') + ' |\n';
-      });
-      return { text: outBill, context: { lastTopic: 'billing_type' } };
-    }
-
     // ─────────────────────────────────────────────────────────────────────────
-    // ROUTE 7: PORTFOLIO STATS & OVERVIEW
+    // ROUTE 8: PORTFOLIO STATS & DEEP MULTI-FIELD SEARCH FALLBACK
     // ─────────────────────────────────────────────────────────────────────────
     if (/(how many projects|how many resources|portfolio overview|dashboard summary|portfolio stats|total projects|total resources|overall summary)/i.test(q)) {
       var pCount = Object.keys(P).length;
       var rCount = R.length;
+      var activeCount = R.filter(function(r){ var d = parseDate(r.doe); return !d || d >= todayMid; }).length;
       var nitorCount = 0, ascCount = 0, uxrCount = 0;
       for (var pk in P) {
         var b = getProjectBU(P[pk]);
@@ -15639,66 +16260,70 @@ function downloadEmpExcel() {
         else if (b === 'Ascendion') ascCount++;
         else uxrCount++;
       }
-      var curM = computeMonthRevenue(2026, 5);
+      var curM = computeMonthRevenue(now.getFullYear(), now.getMonth());
       var bwOv = getBandwidthMenuData();
       var utOv = getUtilizationMenuData();
 
-      var outStats = '### 📊 UXReactor Portfolio & Operational Overview\n\n' +
+      var outStats = '### 📊 UXReactor Portfolio Overview\n\n' +
         '- **Projects Directory:** `' + pCount + ' Projects` (Nitor: ' + nitorCount + ', Ascendion: ' + ascCount + ', UXReactor: ' + uxrCount + ')\n' +
-        '- **Resource Directory:** `' + rCount + ' Team Members`\n' +
-        '- **Bandwidth Menu:** `' + bwOv.avgFreeBandwidth + ' Avg Free Bandwidth` (' + bwOv.fullyAvailableCount + ' fully available)\n' +
-        '- **Utilization Menu:** `' + utOv.overallUtilization + ' Overall Team Utilization`\n' +
-        '- **Revenue Menu:** `' + fmtUSD(curM.totalRevenue) + '/mo Active Run-Rate` · `' + fmtUSD(computeYearRevenue(2026).totalRevenue) + ' 2026 Projected`';
+        '- **Resource Directory:** `' + rCount + ' Total` (`' + activeCount + ' Active`, `' + (rCount - activeCount) + ' Exited`)\n' +
+        '- **Bandwidth (Today):** `' + bwOv.avgFreeBandwidth + ' Avg Free` (`' + bwOv.fullyAvailableCount + ' Fully Available`, `' + bwOv.partiallyAvailableCount + ' Partial`, `' + bwOv.fullyCommittedCount + ' Committed`)\n' +
+        '- **Utilization:** `' + utOv.overallUtilization + ' Overall Billable Utilization`\n' +
+        '- **Revenue (' + curM.period + '):** `' + fmtUSD(curM.totalRevenue) + '` · **' + now.getFullYear() + ' Annual:** `' + fmtUSD(computeYearRevenue(now.getFullYear()).totalRevenue) + '`';
       return { text: outStats, context: { lastTopic: 'stats' } };
     }
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // ROUTE 8: MULTI-FIELD SEARCH FALLBACK
-    // ─────────────────────────────────────────────────────────────────────────
+    // Deep multi-field keyword search using cleaned tokens (ignores filler words!)
+    var qTokens = extractQueryTokens(qRaw);
+    if (!qTokens.length) qTokens = normalizeQueryText(qRaw).toLowerCase().split(/\s+/).filter(function(t){ return t.length > 2 && !STOP_WORDS.has(t); });
+
     var matchRes = [];
     var matchProj = [];
-    var qTokens = q.split(/\s+/).filter(function(t){ return t.length > 2; });
 
-    R.forEach(function(res){
-      var rBlob = (res.name + ' ' + (res.expertise || '') + ' ' + (res.level || '') + ' ' + (res.location || '') + ' ' + (res.email || '')).toLowerCase();
-      var hasAny = qTokens.some(function(t){ return rBlob.includes(t); });
-      if (hasAny) matchRes.push(res);
-    });
+    if (qTokens.length) {
+      R.forEach(function(res){
+        var rBlob = [
+          res.name, res.gciId, res.department, res.designation, res.empType,
+          res.expertise, res.level, res.location, res.billable, res.email,
+          res.doj, res.doe, res.leaveType, res.benchPeriod
+        ].join(' ').toLowerCase();
+        if (qTokens.some(function(t){ return rBlob.indexOf(t) >= 0; })) matchRes.push(res);
+      });
 
-    for (var pNameSearch in P) {
-      var pObj = P[pNameSearch];
-      var pBlob = (pNameSearch + ' ' + (pObj.owner || '') + ' ' + (pObj.bu || '') + ' ' + (pObj.client || '') + ' ' + (pObj.billing || '')).toLowerCase();
-      var hasAnyP = qTokens.some(function(t){ return pBlob.includes(t); });
-      if (hasAnyP) matchProj.push({ name: pNameSearch, project: pObj });
+      for (var pNameSearch in P) {
+        var pObj = P[pNameSearch] || {};
+        var engNames = (pObj.engagements || []).map(function(e){ return [e.name, e.expertise, e.roleTitle].join(' '); }).join(' ');
+        var pBlob = [pNameSearch, pObj.owner, pObj.businessUnit, pObj.bu, pObj.client, pObj.billing, pObj.start, pObj.end, engNames].join(' ').toLowerCase();
+        if (qTokens.some(function(t){ return pBlob.indexOf(t) >= 0; })) matchProj.push({ name: pNameSearch, project: pObj });
+      }
     }
 
     if (matchRes.length > 0 || matchProj.length > 0) {
-      var outSearch = '### 🔍 Search Results for "' + query + '"\n\n';
+      var outSearch = '### 🔍 Dashboard Matches for "' + qRaw + '"\n\n';
       if (matchRes.length > 0) {
-        outSearch += '#### Matching Team Members (Resource Directory):\n';
-        matchRes.slice(0, 5).forEach(function(mr){
-          outSearch += '- [**' + mr.name + '**](javascript:window.navigateToResource(\'' + mr.name.replace(/'/g, "\\'") + '\')) — ' + mr.expertise + ' (' + mr.level + '), ' + mr.location + '\n';
+        outSearch += '#### Matching Resources (' + matchRes.length + '):\n';
+        matchRes.slice(0, 8).forEach(function(mr){
+          outSearch += '- [**' + mr.name + '**](javascript:window.navigateToResource(\'' + mr.name.replace(/'/g, "\\'") + '\')) — ' + (mr.department || mr.designation || '-') + ' · ' + (mr.expertise || '-') + ' (' + (mr.level || '-') + '), ' + (mr.location || '-') + '\n';
         });
         outSearch += '\n';
       }
       if (matchProj.length > 0) {
-        outSearch += '#### Matching Projects (Project Directory):\n';
-        matchProj.slice(0, 5).forEach(function(mp){
+        outSearch += '#### Matching Projects (' + matchProj.length + '):\n';
+        matchProj.slice(0, 8).forEach(function(mp){
           var stObj = getComputedProjectStatus(mp.project);
-          outSearch += '- [**' + mp.name + '**](javascript:window.navigateToProject(\'' + mp.name.replace(/'/g, "\\'") + '\')) — Status: `' + stObj.label + '`, Owner: ' + (mp.project.owner || '-') + '\n';
+          outSearch += '- [**' + mp.name + '**](javascript:window.navigateToProject(\'' + mp.name.replace(/'/g, "\\'") + '\')) — `' + stObj.label + '`' + stObj.note + ', Owner: ' + (mp.project.owner || '-') + '\n';
         });
       }
       return { text: outSearch };
     }
 
     return {
-      text: 'I couldn\'t find an exact match for **"' + query + '"**.\n\n' +
-        '**Here are some things you can ask across dashboard menus:**\n' +
-        '- 📊 **Bandwidth:** *What is the team bandwidth?* or *Bandwidth of Jamie Yoo* or *Who has free bandwidth?*\n' +
-        '- 📈 **Utilization:** *Team utilization* or *Billable utilization by month*\n' +
-        '- 💵 **Revenue:** *Revenue in June 2026* or *Q2 2026 Revenue* or *Total 2026 Revenue*\n' +
-        '- 👥 **Resources:** *Who are the architects?* or *Who is in India?* or *Who is Poornima?*\n' +
-        '- 📁 **Projects:** *When will Mackay start?* or *Tell me about TransUnion* or *Projects ending soon*'
+      text: 'I couldn\'t find a matching record for **"' + qRaw + '"**.\n\n' +
+        '**You can ask me anything stored in the dashboard HTML:**\n' +
+        '- 📅 **Joiners / Exits / Leave:** *Who joined in Dec 2026?*, *Who exited in Nov 2026?*, *Who is on maternity leave?*\n' +
+        '- 📊 **Bandwidth & Bench:** *What is Shreya\'s bandwidth?*, *Who is available in the next 30 days?*, *Who has >50% free bandwidth?*\n' +
+        '- 💲 **Bill Rates & Projects:** *What is the bill rate for Siva for ZwickRoell?*, *Projects ending this month / in 30 days*, *What project will kickoff soon?*\n' +
+        '- 📈 **Utilization & Revenue:** *Utilization in Dec 2026*, *Nitor revenue in Dec 2026*, *Open roles & pipeline*'
     };
   }
 
@@ -15711,9 +16336,10 @@ function downloadEmpExcel() {
       .replace(/^### (.*$)/gim, '<h4 style="margin:6px 0 4px 0;color:#0f172a;font-size:13px;font-weight:700">$1</h4>')
       .replace(/^#### (.*$)/gim, '<h5 style="margin:4px 0 2px 0;color:#334155;font-size:12px;font-weight:600">$1</h5>')
       .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-      .replace(/\*(.*?)\*/g, '<em>$1</em>')
+      .replace(/\*([^*\n]+)\*/g, '<em>$1</em>')
+      .replace(/(^|[\s(])_([^_\n]+)_(?=$|[\s.,:;!?)])/g, '$1<em>$2</em>')
       .replace(new RegExp('\\x60([^\\x60]+)\\x60', 'g'), '<code>$1</code>')
-      .replace(/\[([^\]]+)\]\(([^\)]+)\)/g, '<a href="$2">$1</a>')
+      .replace(/\[([^\]]+)\]\((javascript:[^)]*\([^)]*\)|[^\)]+)\)/g, '<a href="$2">$1</a>')
       .replace(/^\s*-\s+(.*$)/gim, '<li style="margin-left:14px;list-style-type:disc">$1</li>');
 
     // Parse markdown tables
@@ -15774,13 +16400,13 @@ function downloadEmpExcel() {
       if (messagesContainer && messagesContainer.children.length === 0) {
         this.appendBotMessage(
           '👋 **Hi there! I\'m your UXReactor AI Assistant.**\n\n' +
-          'I am directly wired to all HTML Dashboard menus: **Bandwidth, Utilization, Revenue & COGS, Resources, Projects, and Availability**.\n\n' +
+          'I am directly wired to all live data in this HTML Dashboard: **Resources (DOJ/DOE/Leave/Bench), Bandwidth, Utilization, Projects & Bill Rates, Open Roles, and Revenue**.\n\n' +
           '**Try asking me anything:**\n' +
-          '- 📊 *What is the team bandwidth?* or *Bandwidth of Jamie Yoo*\n' +
-          '- 📈 *Team utilization* or *Billable utilization by month*\n' +
-          '- 💵 *Nitor revenue in June 2026* or *Revenue for Q2 2026*\n' +
-          '- 👥 *Who are the architects?* or *Who is in India?*\n' +
-          '- 📁 *Tell me about TransUnion* or *When will Mackay start?*',
+          '- 📅 *Who joined in Dec 2026?* or *Who is on maternity leave?*\n' +
+          '- 📊 *What is Shreya\'s bandwidth?* or *Who is available in the next 30 days?*\n' +
+          '- 💲 *What is the bill rate for Siva for ZwickRoell?* or *Nitor revenue in Dec 2026*\n' +
+          '- 📁 *Projects ending this month / in 30 days* or *What project will kickoff soon?*\n' +
+          '- 📈 *Utilization in Dec 2026* or *Who exited in Nov 2026?*',
           '✨ AI Assistant'
         );
       }
@@ -16095,8 +16721,7 @@ function downloadEmpExcel() {
     },
 
     hideTyping: function() {
-      var el = document.getElementById('uxr-typing-msg');
-      if (el) el.remove();
+      document.querySelectorAll('#uxr-typing-msg').forEach(function(el){ el.remove(); });
     },
 
     send: async function() {
@@ -16110,20 +16735,24 @@ function downloadEmpExcel() {
       this.appendUserMessage(text);
       this.conversationHistory.push({ role: 'user', text: text });
 
-      // 1. Check if backend API /api/chat is available
+      // 1. Check if backend API /api/chat is available (with short timeout so static hosts fall back cleanly)
       var hasBackend = typeof window !== 'undefined' && window.location && typeof window.location.protocol === 'string' && window.location.protocol.startsWith('http');
       if (hasBackend) {
         this.showTyping('Querying AI Backend API...');
         try {
+          var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          var timer = ctrl ? setTimeout(function(){ ctrl.abort(); }, 2000) : null;
           var apiResp = await fetch('/api/chat', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            signal: ctrl ? ctrl.signal : undefined,
             body: JSON.stringify({
               query: text,
               history: this.conversationHistory,
               context: this.context
             })
           });
+          if (timer) clearTimeout(timer);
 
           if (apiResp.ok) {
             var apiData = await apiResp.json();
@@ -16136,7 +16765,9 @@ function downloadEmpExcel() {
               return;
             }
           }
+          this.hideTyping();
         } catch(apiErr) {
+          this.hideTyping();
           console.warn('[Chatbot] Backend API unreachable, falling back to built-in intelligence:', apiErr);
         }
       }
